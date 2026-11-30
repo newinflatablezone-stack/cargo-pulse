@@ -113,3 +113,6 @@ if __name__ == '__main__':
     installer = release / 'deploy/tencent/install-factory-export-runtime.sh'
     if installer.is_file() and (release / 'dist/index.html').is_file():
         subprocess.run(['bash', str(installer), str(release)], check=True)
+    contact_backfill = release / 'deploy/tencent/contact-backfill.py'
+    if contact_backfill.is_file() and (release / 'dist/index.html').is_file():
+        subprocess.run(['python3', str(contact_backfill), str(release)], check=True)

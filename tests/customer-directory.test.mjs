@@ -57,7 +57,7 @@ test('customer visibility is scoped to ownership while conflict checks cover eve
   assert.deepEqual(ask('Sherry','list',{query:'contact@example.com'}).customers[0].legacy,{phone:'',country:''});
   assert.throws(()=>ask('Sherry','save',{id:pending.id,name:pending.name,source:'其他',email:''}),{status:400});
   assert.throws(()=>ask('Sherry','save',{id:pending.id,name:pending.name,source:'其他',email:'SECOND@example.com'}),{status:409});
-  ask('Sherry','save',{id:pending.id,name:pending.name,source:'其他',email:'restored@example.com'});
+  ask('Sherry','save',{id:pending.id,name:pending.name,source:'其他',source_detail:'展会',email:'restored@example.com'});
   assert.equal(ask('Sherry','list',{email_status:'missing'}).total,0);
   assert.equal(ask('Sherry','list',{query:'restored@example.com'}).customers[0].created_at,'2025-01-02');
 
@@ -80,4 +80,22 @@ test('customer visibility is scoped to ownership while conflict checks cover eve
   assert.equal(ask('Sherry','list',{query:'已发报价'}).total,1);
   ask('Sherry','save',{...productFields,id:legacyId,product_notes:''});
   assert.equal(readProduct().product,'');
+
+  const sourceFields={name:'Referred customer',email:'referred@example.com',source:'其他'};
+  for(const value of [undefined,'  ','其他']){
+    assert.throws(()=>ask('Sherry','save',{...sourceFields,source_detail:value}),{
+      status:400,message:'请填写具体的客户来源'
+    });
+  }
+  const referredId=ask('Sherry','save',{...sourceFields,source_detail:' 老客户推荐 '}).id;
+  const readReferral=()=>ask('Sherry','list',{query:'referred@example.com'}).customers[0];
+  assert.equal(readReferral().legacy.sourceDetail,'老客户推荐');
+  ask('Sherry','save',{...sourceFields,id:referredId,source:'AI'});
+  assert.equal(readReferral().legacy.sourceDetail,undefined);
+  assert.throws(()=>ask('Sherry','save',{...sourceFields,id:referredId}),{status:400});
+
+  ask('boss','import',{customers:[{owner:'Sherry',name:'Trade show contact',created_at:'2025-02-03',emails:['show@example.com'],originalSource:'广交会'}]});
+  const show=ask('Sherry','list',{query:'show@example.com'}).customers[0];
+  ask('Sherry','save',{id:show.id,name:show.name,email:show.email,source:show.source});
+  assert.equal(ask('Sherry','list',{query:'show@example.com'}).customers[0].legacy.sourceDetail,'广交会');
 });

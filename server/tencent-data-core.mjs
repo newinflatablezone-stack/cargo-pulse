@@ -1257,6 +1257,15 @@ export class TencentDataStore {
           notes = text(input,'notes',8000);
         }
         const contact = current ? JSON.parse(current.legacy) : {};
+        if (source==='其他') {
+          const original=String(contact.originalSource||'').trim();
+          const savedDetail=contact.sourceDetail||(!CUSTOMER_SOURCES.has(original)?original:'');
+          const detail=Object.hasOwn(input,'source_detail')?text(input,'source_detail',2000):savedDetail;
+          if (!detail || detail==='其他' || detail==='其它') fail('请填写具体的客户来源');
+          contact.sourceDetail=detail;
+        } else {
+          delete contact.sourceDetail;
+        }
         for (const key of ['phone','country']) {
           if (Object.hasOwn(input,key)) contact[key] = text(input,key,2000);
         }

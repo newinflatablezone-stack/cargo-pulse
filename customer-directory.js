@@ -1,6 +1,7 @@
 import './customer-directory.css';
 
 const sources=['询盘','下单未付','电话','AI','其他'];
+const otherSourceDetail=legacy=>legacy.sourceDetail||(!sources.includes(legacy.originalSource)?legacy.originalSource:'')||'';
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const calendarDate=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Singapore',year:'numeric',month:'2-digit',day:'2-digit'});
 const customerDate=value=>value.includes('T')?calendarDate.format(new Date(value)):value;
@@ -30,7 +31,7 @@ export async function mountCustomerDirectory(page,{api,onClose}) {
       search.elements.owner.value=owner;
       find('.customer-results').innerHTML=data.customers.length
         ? '<table><thead><tr><th>客户名称</th><th>邮箱</th><th>来源</th><th>负责人</th><th>录入日期</th><th>意向产品／备注</th></tr></thead><tbody>'+data.customers.map((row,index)=>
-          '<tr><td><button type="button" data-customer="'+index+'">'+escape(row.name)+'</button></td><td>'+escape(row.email||'—')+'</td><td>'+escape(row.legacy.originalSource||row.source)+'</td><td>'+escape(row.owner)+'</td><td>'+escape(customerDate(row.created_at))+'</td><td><div class="customer-summary">'+escape(row.product||row.notes||'—')+'</div></td></tr>').join('')+'</tbody></table>'
+          '<tr><td><button type="button" data-customer="'+index+'">'+escape(row.name)+'</button></td><td>'+escape(row.email||'—')+'</td><td>'+escape(row.source==='其他'&&otherSourceDetail(row.legacy)||row.source)+'</td><td>'+escape(row.owner)+'</td><td>'+escape(customerDate(row.created_at))+'</td><td><div class="customer-summary">'+escape(row.product||row.notes||'—')+'</div></td></tr>').join('')+'</tbody></table>'
         : '<p class="customer-empty">没有符合条件的客户。</p>';
       find('.customer-results').querySelectorAll('[data-customer]').forEach(button=>{button.onclick=()=>openCustomer(result.customers[Number(button.dataset.customer)])});
       const max=Math.max(1,Math.ceil(data.total/30));
@@ -46,8 +47,10 @@ export async function mountCustomerDirectory(page,{api,onClose}) {
   function openCustomer(customer) {
     const editable=!customer||customer.canEdit;
     const legacy=customer?.legacy||{};
+    const sourceDetail=customer?.source==='其他'?otherSourceDetail(legacy):'';
+    const showSourceDetail=customer?.source==='其他'&&(editable||sourceDetail);
     const labels={code:'客户代码',alias:'客户简称',region:'所属地区',originalSource:'富通来源',category:'客户种类',type:'客户类型'};
-    const details=Object.entries(labels).filter(([key])=>legacy[key]).map(([key,label])=>'<dt>'+label+'</dt><dd>'+escape(legacy[key])+'</dd>').join('');
+    const details=Object.entries(labels).filter(([key])=>legacy[key]&&(key!=='originalSource'||legacy[key]!==sourceDetail)).map(([key,label])=>'<dt>'+label+'</dt><dd>'+escape(legacy[key])+'</dd>').join('');
     const disabled=editable?'':' disabled';
     const emails=customer?.email.split('\n')||[];
     const productNotes=[customer?.product,customer?.notes].filter(Boolean).join('\n');
@@ -59,6 +62,7 @@ export async function mountCustomerDirectory(page,{api,onClose}) {
       '<label>客户名称 <span aria-hidden="true">*</span><input name="name" required maxlength="1000" value="'+escape(customer?.name)+'" autofocus></label>'+
       '<label>邮箱 <span aria-hidden="true">*</span><input name="email" type="email" required maxlength="254" value="'+escape(emails[0])+'"></label>'+
       '<label class="customer-form-wide">客户来源 <span aria-hidden="true">*</span><select name="source" required><option value="">请选择</option>'+sources.map(source=>'<option'+(customer?.source===source?' selected':'')+'>'+source+'</option>').join('')+'</select></label>'+
+      '<label class="customer-form-wide"'+(showSourceDetail?'':' hidden')+'>具体来源 <span aria-hidden="true">*</span><input name="source_detail" maxlength="2000" placeholder="例如老客户推荐、展会或社交媒体" value="'+escape(sourceDetail)+'"'+(showSourceDetail?' required':' disabled')+'></label>'+
       (emails.length>1?'<p class="customer-form-wide">其他邮箱 '+escape(emails.slice(1).join('，'))+'</p>':'')+
       '</div></fieldset><fieldset'+disabled+'><legend>选填信息</legend><div class="customer-form-grid">'+
       '<label>电话<input name="phone" type="tel" maxlength="2000" value="'+escape(legacy.phone)+'"></label>'+
@@ -68,6 +72,12 @@ export async function mountCustomerDirectory(page,{api,onClose}) {
       '<div class="customer-form-footer"><button type="button" class="customer-form-cancel" data-close>'+(editable?'取消':'关闭')+'</button>'+
       (editable?'<button type="submit" class="primary">保存客户</button>':'')+'</div></form>';
     const form=dialog.querySelector('form');
+    if(editable)form.elements.source.onchange=()=>{
+      const field=form.elements.source_detail;
+      const other=form.elements.source.value==='其他';
+      field.closest('label').hidden=field.disabled=!other;
+      field.required=other;
+    };
     form.querySelectorAll('[data-close]').forEach(button=>{button.onclick=()=>dialog.close()});
     if(editable)form.onsubmit=async event=>{
       event.preventDefault();

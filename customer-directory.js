@@ -6,31 +6,24 @@ const calendarDate=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Singapore',ye
 const customerDate=value=>value.includes('T')?calendarDate.format(new Date(value)):value;
 
 export async function mountCustomerDirectory(page,{api,onClose}) {
-  page.innerHTML='<section class="customer-directory"><div class="customer-heading"><div><button type="button" class="customer-back">← 订单中心</button><h1>客户管理</h1></div><button type="button" class="primary customer-add" disabled>新增客户</button></div><div class="customer-views" role="group" aria-label="客户邮箱状态"><button type="button" data-email-status="with" aria-pressed="true">正式客户</button><button type="button" data-email-status="missing" aria-pressed="false">待补邮箱</button></div><form class="customer-search"><input name="query" aria-label="搜索客户" placeholder="搜索名称、邮箱、电话或产品" maxlength="200"><select name="owner" aria-label="负责人" hidden></select><button type="submit">搜索</button></form><p class="customer-message" role="status"></p><div class="customer-results"></div><div class="customer-pagination"></div><dialog class="customer-dialog" aria-labelledby="customer-dialog-title"></dialog></section>';
+  page.innerHTML='<section class="customer-directory"><div class="customer-heading"><div><button type="button" class="customer-back">← 订单中心</button><h1>客户管理</h1></div><button type="button" class="primary customer-add" disabled>新增客户</button></div><form class="customer-search"><input name="query" aria-label="搜索客户" placeholder="搜索名称、邮箱、电话或产品" maxlength="200"><select name="owner" aria-label="负责人" hidden></select><button type="submit">搜索</button></form><p class="customer-message" role="status"></p><div class="customer-results"></div><div class="customer-pagination"></div><dialog class="customer-dialog" aria-labelledby="customer-dialog-title"></dialog></section>';
   const find=selector=>page.querySelector(selector), search=find('.customer-search'), msg=find('.customer-message');
   const dialog=find('.customer-dialog');
   const request=(action,data={})=>api('/rest/v1/rpc/customer_directory',{method:'POST',body:JSON.stringify({action,...data})});
-  let result, query='', owner='', emailStatus='with', revision=0;
+  let result, query='', owner='', revision=0;
   find('.customer-back').onclick=onClose;
   find('.customer-add').onclick=()=>openCustomer();
   search.onsubmit=event=>{event.preventDefault();query=search.elements.query.value.trim();owner=search.elements.owner.value;void load(1)};
   search.elements.owner.onchange=()=>{owner=search.elements.owner.value;void load(1)};
-  const views=[...page.querySelectorAll('[data-email-status]')];
-  for(const button of views)button.onclick=()=>{
-    if(emailStatus===button.dataset.emailStatus)return;
-    emailStatus=button.dataset.emailStatus;
-    for(const view of views)view.setAttribute('aria-pressed',String(view===button));
-    void load(1);
-  };
 
   async function load(pageNumber) {
     const current=++revision;
     msg.textContent='正在读取客户…';
     try{
-      const data=await request('list',{page:pageNumber,query,owner,email_status:emailStatus});
+      const data=await request('list',{page:pageNumber,query,owner});
       if(current!==revision||!page.isConnected)return;
       result=data;
-      msg.textContent=emailStatus==='missing'?'共 '+data.total+' 条历史记录待补邮箱。补齐后会移入正式客户。':'共 '+data.total+' 位客户';
+      msg.textContent='共 '+data.total+' 位客户';
       find('.customer-add').disabled=false;
       search.elements.owner.hidden=!data.canViewAll;
       search.elements.owner.innerHTML='<option value="">全部负责人</option>'+data.owners.map(name=>'<option>'+escape(name)+'</option>').join('');

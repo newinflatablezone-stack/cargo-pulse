@@ -1,0 +1,37 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {TencentDataStore} from '../server/tencent-data-core.mjs';
+
+test('customer visibility is scoped to ownership while conflict checks cover every owner', t => {
+  const store=new TencentDataStore(':memory:');
+  t.after(()=>store.db.close());
+  const profiles=Object.fromEntries(Object.entries({
+    boss:'505863160@qq.com', Ella:'sales@inflatable-zone.com', Sherry:'sherry@inflatable-zone.com',
+    Demi:'demi@inflatable-zone.com', follower:'follower@example.com'
+  }).map(([name,email])=>[name,store.upsertAccount({email,role:['boss','follower'].includes(name)?'follower':'business'})]));
+  const ask=(name,action,data={})=>store.customerDirectory(profiles[name].id,{action,...data});
+  const batch={customers:[
+    {owner:'Sherry',name:'Legacy contact',created_at:'2025-01-02',emails:[]},
+    {owner:'Demi',name:'Other client',created_at:'2025-02-03',emails:['main@example.com','second@example.com']}
+  ]};
+  assert.throws(()=>ask('Ella','import',batch),{status:403});
+  assert.throws(()=>ask('follower','list'),{status:403});
+  assert.deepEqual(ask('boss','import',batch),{inserted:2,existing:0,withoutEmail:1});
+  assert.deepEqual(ask('boss','import',batch),{inserted:0,existing:2,withoutEmail:0});
+  assert.equal(ask('Ella','list').total,2);
+  assert.equal(ask('Sherry','list',{owner:'Demi'}).customers[0].name,'Legacy contact');
+  assert.equal(ask('Sherry','list',{query:'second@example.com'}).total,0);
+  const other=ask('Ella','list',{query:'second@example.com'}).customers[0];
+  assert.equal(other.canEdit,false);
+  assert.throws(()=>ask('Ella','save',{id:other.id}),{status:404});
+  assert.throws(()=>ask('Sherry','save',{name:'New',source:'AI',email:'SECOND@example.com'}),{status:409});
+  assert.throws(()=>ask('Sherry','save',{name:'New',source:'website',email:'new@example.com'}),{status:400});
+  const fields={name:'Other Client',source:'询盘',email:'new@example.com',created_at:'2000-01-01'};
+  assert.deepEqual(ask('Sherry','save',fields),{conflict:'name'});
+  const {id}=ask('Sherry','save',{...fields,confirm_name:true});
+  const saved=ask('Sherry','list',{query:'new@example.com'}).customers[0];
+  assert.equal(saved.id,id);
+  assert.equal(saved.owner,'Sherry');
+  assert.match(saved.created_at,/^\d{4}-\d{2}-\d{2}T/);
+  assert.notEqual(saved.created_at.slice(0,10),'2000-01-01');
+});

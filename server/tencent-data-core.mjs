@@ -73,6 +73,10 @@ const RETIRED_FEATURE_TABLES = new Set(['tickets', 'ticket_messages', 'ticket_at
 
 const PUBLIC_RPC = new Set(['lookup_customer_tracking']);
 const SUPERVISOR_EMAIL = '505863160@qq.com';
+const CUSTOMER_OWNERS = {Ella:'sales@inflatable-zone.com', Sherry:'sherry@inflatable-zone.com', Demi:'demi@inflatable-zone.com', Rayna:'rayna@inflatable-zone.com'};
+const CUSTOMER_SOURCES = new Set(['询盘','下单未付','电话','AI','其他']);
+const CUSTOMER_EMAIL = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
+const customerNameKey = value => value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 const orderNumberKey = value => String(value || '').trim().replace(/^#\s*/, '').toLowerCase();
 // Beijing time 2026-11-21 00:00. General sync stays on this instant.
 // #9050 was created at 2026-11-20T15:55:03Z, five minutes earlier, and is the
@@ -377,6 +381,18 @@ export class TencentDataStore {
         primary key (user_id, order_id)
       );
       create index if not exists salesperson_drafts_order on salesperson_order_drafts(order_id);
+      create table if not exists customer_directory (
+        id text primary key, owner text not null, name text not null, name_key text not null,
+        source text not null, created_at text not null, product text not null, notes text not null,
+        legacy text not null default '{}'
+      );
+      create index if not exists customers_owner_date on customer_directory(owner, created_at, id);
+      create index if not exists customers_name_key on customer_directory(name_key);
+      create table if not exists customer_directory_emails (
+        email text not null, customer_id text not null references customer_directory(id),
+        primary key(email, customer_id)
+      );
+      create index if not exists customer_email_owner on customer_directory_emails(customer_id);
     `);
   }
 
@@ -1040,6 +1056,103 @@ export class TencentDataStore {
     const current = this.savedSalespersonDraft(userId, input.id);
     if ((input.draft_updated_at || '') !== (current?.updated_at || '')) {
       fail('草稿已在其他窗口更新，请从「我的草稿」重新打开', 409);
+    }
+  }
+
+  customerDirectory(userId, input = {}) {
+    const fail = (message, status = 400) => { throw Object.assign(Error(message), { status }); };
+    const actor = this.profile(userId);
+    const supervisor = this.isSupervisor(userId);
+    if (!actor || actor.disabled_at || (!supervisor && actor.role !== 'business')) fail('没有客户管理权限', 403);
+    const owner = String(this.accountById(userId)?.email || '').trim().toLowerCase();
+    const all = supervisor || owner === CUSTOMER_OWNERS.Ella;
+    const text = (record, key, limit) => {
+      const value = typeof record[key] === 'string' ? record[key].trim() : '';
+      if (value.length > limit) fail('客户资料内容过长');
+      return value;
+    };
+    const ownerNames = Object.fromEntries(Object.entries(CUSTOMER_OWNERS).map(([name,email])=>[email,name]));
+    if (input.action === 'list') {
+      const query = text(input,'query',200).toLowerCase();
+      const ownerFilter = Object.hasOwn(CUSTOMER_OWNERS,input.owner) ? CUSTOMER_OWNERS[input.owner] : '';
+      const filters = [], values = [];
+      if (!all || ownerFilter) {
+        filters.push('c.owner=?');
+        values.push(all ? ownerFilter : owner);
+      }
+      if (query) {
+        filters.push("(instr(lower(c.name),?) OR instr(lower(c.product),?) OR instr(lower(c.legacy),?) OR EXISTS (SELECT 1 FROM customer_directory_emails e WHERE e.customer_id=c.id AND instr(e.email,?)))");
+        values.push(query,query,query,query);
+      }
+      const where = filters.length ? 'WHERE '+filters.join(' AND ') : '';
+      const total = this.db.prepare('SELECT count(*) AS total FROM customer_directory c '+where).get(...values).total;
+      const page = Math.min(Math.max(1,Number.isSafeInteger(input.page) ? input.page : 1), Math.max(1,Math.ceil(total/30)));
+      const rows = this.db.prepare("SELECT c.*, (SELECT group_concat(email,'\n') FROM customer_directory_emails e WHERE e.customer_id=c.id) AS email FROM customer_directory c "+where+' ORDER BY c.created_at DESC,c.id DESC LIMIT 30 OFFSET ?').all(...values,(page-1)*30);
+      return { page,total,canViewAll:all,canImport:supervisor,owners:all?Object.keys(CUSTOMER_OWNERS):[],customers:rows.map(row=>({
+        id:row.id,name:row.name,email:row.email || '',owner:ownerNames[row.owner] || (row.owner===owner?'我':'业务员'),
+        source:row.source,created_at:row.created_at,product:row.product,notes:row.notes,legacy:JSON.parse(row.legacy),canEdit:supervisor||row.owner===owner
+      })) };
+    }
+    const put = this.db.prepare('INSERT INTO customer_directory(id,owner,name,name_key,source,created_at,product,notes,legacy) VALUES(?,?,?,?,?,?,?,?,?)');
+    const putEmail = this.db.prepare('INSERT OR IGNORE INTO customer_directory_emails(email,customer_id) VALUES(?,?)');
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      let result;
+      if (input.action === 'import') {
+        if (!supervisor) fail('仅主管可以导入客户',403);
+        if (!Array.isArray(input.customers) || !input.customers.length || input.customers.length > 50000) fail('导入行数无效');
+        let inserted=0, existing=0, withoutEmail=0;
+        const find = this.db.prepare('SELECT 1 FROM customer_directory WHERE id=?');
+        for (const item of input.customers) {
+          if (!item || typeof item!=='object') fail('客户导入资料不完整');
+          const ownerEmail = Object.hasOwn(CUSTOMER_OWNERS,item.owner) ? CUSTOMER_OWNERS[item.owner] : '';
+          const name = text(item,'name',1000);
+          const legacy = Object.fromEntries(['code','alias','phone','country','region','originalSource','category','type'].map(key=>[key,text(item,key,2000)]));
+          const date = text(item,'created_at',40);
+          if (!ownerEmail || !name || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Array.isArray(item.emails) || item.emails.length > 25 || item.emails.some(email=>typeof email!=='string'||email.length>254||!CUSTOMER_EMAIL.test(email))) fail('客户导入资料不完整');
+          const emails = [...new Set(item.emails.map(email=>email.toLowerCase()))];
+          const product = text(item,'product',2000);
+          const id = 'legacy-'+createHash('sha256').update(JSON.stringify([ownerEmail,name,date,legacy,product,emails])).digest('hex');
+          if (find.get(id)) { existing++; continue; }
+          put.run(id,ownerEmail,name,customerNameKey(name),CUSTOMER_SOURCES.has(legacy.originalSource)?legacy.originalSource:'其他',date,product,'',json(legacy));
+          for (const email of emails) putEmail.run(email,id);
+          if (!emails.length) withoutEmail++;
+          inserted++;
+        }
+        result = {inserted,existing,withoutEmail};
+      } else if (input.action === 'save') {
+        const id = text(input,'id',100);
+        const current = id ? this.db.prepare('SELECT * FROM customer_directory WHERE id=?').get(id) : null;
+        if (id && (!current || (!supervisor && current.owner!==owner))) fail('客户不存在或无编辑权限',404);
+        const name = text(input,'name',1000), email = text(input,'email',254).toLowerCase(), source = text(input,'source',30);
+        if (!name || !CUSTOMER_EMAIL.test(email) || !CUSTOMER_SOURCES.has(source)) fail('请填写客户名称、有效邮箱和客户来源');
+        const nameKey = customerNameKey(name);
+        if (!nameKey) fail('请输入有效的客户名称');
+        const existingEmails = current ? this.db.prepare('SELECT email FROM customer_directory_emails WHERE customer_id=? ORDER BY email').all(id).map(row=>row.email) : [];
+        if (!existingEmails.includes(email) && this.db.prepare('SELECT 1 FROM customer_directory_emails WHERE email=? AND customer_id<>? LIMIT 1').get(email,id)) {
+          fail('该邮箱已登记，请联系主管核对。',409);
+        }
+        const sameName = nameKey!==current?.name_key && this.db.prepare('SELECT 1 FROM customer_directory WHERE name_key=? AND id<>? LIMIT 1').get(nameKey,id);
+        if (sameName && input.confirm_name!==true) {
+          this.db.exec('ROLLBACK');
+          return {conflict:'name'};
+        }
+        const product = text(input,'product',2000), notes = text(input,'notes',8000);
+        const savedId = id || randomUUID();
+        if (current) {
+          this.db.prepare('UPDATE customer_directory SET name=?,name_key=?,source=?,product=?,notes=? WHERE id=?').run(name,nameKey,source,product,notes,id);
+          if (existingEmails[0] && !existingEmails.includes(email)) this.db.prepare('DELETE FROM customer_directory_emails WHERE customer_id=? AND email=?').run(id,existingEmails[0]);
+        } else {
+          put.run(savedId,owner,name,nameKey,source,now(),product,notes,'{}');
+        }
+        putEmail.run(email,savedId);
+        result = { id:savedId };
+      } else fail('不支持的客户操作');
+      this.db.exec('COMMIT');
+      return result;
+    } catch(error) {
+      this.db.exec('ROLLBACK');
+      throw error;
     }
   }
 

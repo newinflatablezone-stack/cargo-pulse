@@ -270,6 +270,10 @@ async function rpc(req, res, name, body, user) {
     return send(res, 200, lookupCustomerTracking(store, typeof body?.p_email === 'string' ? body.p_email : ''));
   }
   if (!user) throw Object.assign(Error('请先登录'), { status: 401 });
+  if (name === 'customer_directory') {
+    if (req.method !== 'POST') throw Object.assign(Error('请使用 POST 请求'), { status: 405 });
+    return send(res, 200, store.customerDirectory(user.id, body));
+  }
   if (name === 'order_issues') {
     if (req.method !== 'POST') throw Object.assign(Error('请使用 POST 请求'), { status: 405 });
     return send(res, 200, store.orderIssues(user.id, body));

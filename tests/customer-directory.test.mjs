@@ -12,7 +12,7 @@ test('customer visibility is scoped to ownership while conflict checks cover eve
   const ask=(name,action,data={})=>store.customerDirectory(profiles[name].id,{action,...data});
   const batch={customers:[
     {owner:'Sherry',name:'Legacy contact',created_at:'2025-01-02',emails:[]},
-    {owner:'Demi',name:'Other client',created_at:'2025-02-03',emails:['main@example.com','second@example.com']}
+    {owner:'Demi',name:'Other client',created_at:'2025-02-03',emails:['main@example.com','second@example.com'],phone:'+1 555 0100',country:'美国'}
   ]};
   assert.throws(()=>ask('Ella','import',batch),{status:403});
   assert.throws(()=>ask('follower','list'),{status:403});
@@ -27,6 +27,8 @@ test('customer visibility is scoped to ownership while conflict checks cover eve
   assert.equal(ask('Sherry','list',{query:'second@example.com'}).total,0);
   const other=ask('Ella','list',{query:'second@example.com'}).customers[0];
   assert.equal(other.canEdit,false);
+  assert.equal(other.legacy.phone,'+1 555 0100');
+  assert.equal(other.legacy.country,'美国');
   assert.throws(()=>ask('Ella','save',{id:other.id}),{status:404});
   assert.throws(()=>ask('Sherry','save',{name:'New',source:'AI',email:'SECOND@example.com'}),{status:409});
   assert.throws(()=>ask('Sherry','save',{name:'New',source:'website',email:'new@example.com'}),{status:400});
@@ -36,8 +38,19 @@ test('customer visibility is scoped to ownership while conflict checks cover eve
   const saved=ask('Sherry','list',{query:'new@example.com'}).customers[0];
   assert.equal(saved.id,id);
   assert.equal(saved.owner,'Sherry');
+  assert.equal(saved.legacy.phone,undefined);
+  assert.equal(saved.legacy.country,undefined);
   assert.match(saved.created_at,/^\d{4}-\d{2}-\d{2}T/);
   assert.notEqual(saved.created_at.slice(0,10),'2000-01-01');
+  const contact=ask('Sherry','save',{...fields,name:'With contact',email:'contact@example.com',phone:' +65 6123 4567 ',country:' 新加坡 '});
+  assert.deepEqual(ask('Sherry','list',{query:'+65 6123'}).customers[0].legacy,{phone:'+65 6123 4567',country:'新加坡'});
+  assert.equal(ask('Demi','list',{query:'+65 6123'}).total,0);
+  const contactFields={...fields,id:contact.id,name:'With contact',email:'contact@example.com'};
+  ask('Sherry','save',{...contactFields,country:'Singapore'});
+  assert.deepEqual(ask('Ella','list',{query:'contact@example.com'}).customers[0].legacy,{phone:'+65 6123 4567',country:'Singapore'});
+  ask('Sherry','save',{...contactFields,phone:'',country:''});
+  assert.equal(ask('Sherry','list',{query:'+65 6123'}).total,0);
+  assert.deepEqual(ask('Sherry','list',{query:'contact@example.com'}).customers[0].legacy,{phone:'',country:''});
   assert.throws(()=>ask('Sherry','save',{id:pending.id,name:pending.name,source:'其他',email:''}),{status:400});
   assert.throws(()=>ask('Sherry','save',{id:pending.id,name:pending.name,source:'其他',email:'SECOND@example.com'}),{status:409});
   ask('Sherry','save',{id:pending.id,name:pending.name,source:'其他',email:'restored@example.com'});

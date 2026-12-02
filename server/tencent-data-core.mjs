@@ -1236,12 +1236,16 @@ export class TencentDataStore {
           fail('该邮箱已登记，请联系主管核对。',409);
         }
         const product = text(input,'product',2000), notes = text(input,'notes',8000);
+        const contact = current ? JSON.parse(current.legacy) : {};
+        for (const key of ['phone','country']) {
+          if (Object.hasOwn(input,key)) contact[key] = text(input,key,2000);
+        }
         const savedId = id || randomUUID();
         if (current) {
-          this.db.prepare('UPDATE customer_directory SET name=?,name_key=?,source=?,product=?,notes=? WHERE id=?').run(name,nameKey,source,product,notes,id);
+          this.db.prepare('UPDATE customer_directory SET name=?,name_key=?,source=?,product=?,notes=?,legacy=? WHERE id=?').run(name,nameKey,source,product,notes,json(contact),id);
           if (existingEmails[0] && !existingEmails.includes(email)) this.db.prepare('DELETE FROM customer_directory_emails WHERE customer_id=? AND email=?').run(id,existingEmails[0]);
         } else {
-          put.run(savedId,owner,name,nameKey,source,now(),product,notes,'{}');
+          put.run(savedId,owner,name,nameKey,source,now(),product,notes,json(contact));
         }
         putEmail.run(email,savedId);
         result = { id:savedId };

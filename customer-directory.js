@@ -53,7 +53,7 @@ export async function mountCustomerDirectory(page,{api,onClose}) {
   function openCustomer(customer) {
     const editable=!customer||customer.canEdit;
     const legacy=customer?.legacy||{};
-    const labels={code:'客户代码',alias:'客户简称',phone:'电话',country:'国家／地区',region:'所属地区',originalSource:'富通来源',category:'客户种类',type:'客户类型'};
+    const labels={code:'客户代码',alias:'客户简称',region:'所属地区',originalSource:'富通来源',category:'客户种类',type:'客户类型'};
     const details=Object.entries(labels).filter(([key])=>legacy[key]).map(([key,label])=>'<dt>'+label+'</dt><dd>'+escape(legacy[key])+'</dd>').join('');
     const disabled=editable?'':' disabled';
     const emails=customer?.email.split('\n')||[];
@@ -65,13 +65,15 @@ export async function mountCustomerDirectory(page,{api,onClose}) {
       '<label>客户名称 <span aria-hidden="true">*</span><input name="name" required maxlength="1000" value="'+escape(customer?.name)+'" autofocus></label>'+
       '<label>邮箱 <span aria-hidden="true">*</span><input name="email" type="email" required maxlength="254" value="'+escape(emails[0])+'"></label>'+
       '<label>客户来源 <span aria-hidden="true">*</span><select name="source" required><option value="">请选择</option>'+sources.map(source=>'<option'+(customer?.source===source?' selected':'')+'>'+source+'</option>').join('')+'</select></label>'+
-      (!customer?'<div class="customer-date-label">录入日期<div>保存时自动生成</div></div>':'')+
+      (!customer?'<div class="customer-date-label">录入日期<span>保存时自动生成</span></div>':'')+
       (emails.length>1?'<p class="customer-form-wide">其他邮箱 '+escape(emails.slice(1).join('，'))+'</p>':'')+
       '</div></fieldset><fieldset'+disabled+'><legend>选填信息</legend><div class="customer-form-grid">'+
+      '<label>电话<input name="phone" type="tel" maxlength="2000" value="'+escape(legacy.phone)+'"></label>'+
+      '<label>国家／地区<input name="country" maxlength="2000" value="'+escape(legacy.country)+'"></label>'+
       '<label class="customer-form-wide">意向产品<input name="product" maxlength="2000" value="'+escape(customer?.product)+'"></label>'+
       '<label class="customer-form-wide">备注<textarea name="notes" rows="3" maxlength="8000">'+escape(customer?.notes)+'</textarea></label>'+
       '</div></fieldset>'+(details?'<dl>'+details+'</dl>':'')+'<p class="error" role="alert"></p></div>'+
-      '<div class="customer-form-footer"><button type="button" data-close>'+(editable?'取消':'关闭')+'</button>'+
+      '<div class="customer-form-footer"><button type="button" class="customer-form-cancel" data-close>'+(editable?'取消':'关闭')+'</button>'+
       (editable?'<button type="submit" class="primary">保存客户</button>':'')+'</div></form>';
     const form=dialog.querySelector('form');
     form.querySelectorAll('[data-close]').forEach(button=>{button.onclick=()=>dialog.close()});

@@ -36,6 +36,8 @@
 .customer-form-wide{grid-column:1/-1}
 .customer-form-footer{border-top:1px solid #dce7e1;justify-content:flex-end;background:#fff}
 .customer-form-footer button{margin:0;min-height:40px}
+.customer-form-footer .customer-delete{margin-right:auto;padding:8px 12px;border:1px solid #efc5bd;border-radius:9px;background:#fff1ee;color:#aa4436;font:inherit}
+.customer-form-footer .customer-delete:hover{background:#ffe7e2}
 .customer-form-cancel{padding:8px 15px;border:1px solid #d1e0d7;border-radius:9px;background:#fff;color:#315b4c;font:inherit}
 .customer-form-cancel:hover{background:#f1f7f3}
 .customer-form-body .error:empty{display:none}
@@ -44,4 +46,5 @@
 @media(max-width:520px){
  .customer-form-header,.customer-form-footer,.customer-form-body{padding-left:14px;padding-right:14px}
  .customer-form-grid{grid-template-columns:minmax(0,1fr)}
+ .customer-form-footer{gap:8px;flex-wrap:wrap}
 }

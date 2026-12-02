@@ -46,6 +46,7 @@ export async function mountCustomerDirectory(page,{api,onClose}) {
 
   function openCustomer(customer) {
     const editable=!customer||customer.canEdit;
+    const canDelete=customer&&result?.canDelete;
     const legacy=customer?.legacy||{};
     const sourceDetail=customer?.source==='其他'?otherSourceDetail(legacy):'';
     const showSourceDetail=customer?.source==='其他'&&(editable||sourceDetail);
@@ -69,7 +70,8 @@ export async function mountCustomerDirectory(page,{api,onClose}) {
       '<label>国家／地区<input name="country" maxlength="2000" value="'+escape(legacy.country)+'"></label>'+
       '<label class="customer-form-wide">意向产品／备注<textarea name="product_notes" rows="4" maxlength="10001">'+escape(productNotes)+'</textarea></label>'+
       '</div></fieldset>'+(details?'<dl>'+details+'</dl>':'')+'<p class="error" role="alert"></p></div>'+
-      '<div class="customer-form-footer"><button type="button" class="customer-form-cancel" data-close>'+(editable?'取消':'关闭')+'</button>'+
+      '<div class="customer-form-footer">'+(canDelete?'<button type="button" class="danger customer-delete" data-delete-customer>删除客户</button>':'')+
+      '<button type="button" class="customer-form-cancel" data-close>'+(editable?'取消':'关闭')+'</button>'+
       (editable?'<button type="submit" class="primary">保存客户</button>':'')+'</div></form>';
     const form=dialog.querySelector('form');
     if(editable)form.elements.source.onchange=()=>{
@@ -79,10 +81,31 @@ export async function mountCustomerDirectory(page,{api,onClose}) {
       field.required=other;
     };
     form.querySelectorAll('[data-close]').forEach(button=>{button.onclick=()=>dialog.close()});
+    const deleteButton=form.querySelector('[data-delete-customer]');
+    const saveButton=form.querySelector('[type=submit]');
+    const error=form.querySelector('.error');
+    function setPending(pending) {
+      if(deleteButton)deleteButton.disabled=pending;
+      if(saveButton)saveButton.disabled=pending;
+    }
+    if(deleteButton)deleteButton.onclick=async()=>{
+      if(deleteButton.disabled)return;
+      const identity=[customer.name,customer.owner,emails[0]].filter(Boolean).join('\n');
+      if(!window.confirm('确认删除以下客户？\n\n'+identity))return;
+      setPending(true);
+      error.textContent='';
+      try{
+        const response=await request('delete',{id:customer.id});
+        if(!response.deleted)throw Error('客户删除失败。');
+        if(dialog.contains(form))dialog.close();
+        await load(result.page);
+      }catch(caught){error.textContent=caught.message||'客户删除失败。'}
+      finally{setPending(false)}
+    };
     if(editable)form.onsubmit=async event=>{
       event.preventDefault();
-      const button=form.querySelector('[type=submit]'), error=form.querySelector('.error');
-      button.disabled=true;
+      if(saveButton.disabled)return;
+      setPending(true);
       error.textContent='';
       const fields={...Object.fromEntries(new FormData(form)),id:customer?.id||''};
       try{
@@ -91,7 +114,7 @@ export async function mountCustomerDirectory(page,{api,onClose}) {
         dialog.close();
         await load(customer?result.page:1);
       }catch(caught){error.textContent=caught.message||'客户保存失败。'}
-      finally{button.disabled=false}
+      finally{setPending(false)}
     };
     dialog.showModal();
   }

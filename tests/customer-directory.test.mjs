@@ -19,6 +19,8 @@ test('customer visibility is scoped to ownership while conflict checks cover eve
   assert.deepEqual(ask('boss','import',batch),{inserted:2,existing:0,withoutEmail:1});
   assert.deepEqual(ask('boss','import',batch),{inserted:0,existing:2,withoutEmail:0});
   assert.equal(ask('Ella','list').total,1);
+  assert.equal(ask('Ella','list').canDelete,false);
+  assert.equal(ask('boss','list').canDelete,true);
   assert.equal(ask('Ella','list',{email_status:'missing'}).total,1);
   assert.equal(ask('Demi','list',{email_status:'missing'}).total,0);
   assert.equal(ask('Sherry','list').total,0);
@@ -98,4 +100,15 @@ test('customer visibility is scoped to ownership while conflict checks cover eve
   const show=ask('Sherry','list',{query:'show@example.com'}).customers[0];
   ask('Sherry','save',{id:show.id,name:show.name,email:show.email,source:show.source});
   assert.equal(ask('Sherry','list',{query:'show@example.com'}).customers[0].legacy.sourceDetail,'广交会');
+
+  for(const actor of ['Demi','Ella','Sherry','follower']){
+    assert.throws(()=>ask(actor,'delete',{id:other.id}),{status:403});
+  }
+  assert.throws(()=>ask('boss','delete'),{status:400});
+  assert.deepEqual(ask('boss','delete',{id:other.id}),{id:other.id,deleted:true});
+  assert.throws(()=>ask('boss','delete',{id:other.id}),{status:404});
+  assert.equal(ask('Demi','list',{query:'main@example.com'}).total,0);
+  assert.equal(ask('boss','list',{query:'second@example.com'}).customers[0].owner,'Ella');
+  assert.throws(()=>ask('Sherry','save',{...fields,email:'second@example.com'}),{status:409});
+  assert.ok(ask('Sherry','save',{...fields,email:'main@example.com'}).id);
 });

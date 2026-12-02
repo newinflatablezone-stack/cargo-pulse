@@ -1192,7 +1192,7 @@ export class TencentDataStore {
       const total = this.db.prepare('SELECT count(*) AS total FROM customer_directory c '+where).get(...values).total;
       const page = Math.min(Math.max(1,Number.isSafeInteger(input.page) ? input.page : 1), Math.max(1,Math.ceil(total/30)));
       const rows = this.db.prepare("SELECT c.*, (SELECT group_concat(email,'\n') FROM customer_directory_emails e WHERE e.customer_id=c.id) AS email FROM customer_directory c "+where+' ORDER BY c.created_at DESC,c.id DESC LIMIT 30 OFFSET ?').all(...values,(page-1)*30);
-      return { page,total,canViewAll:all,canImport:supervisor,owners:all?Object.keys(CUSTOMER_OWNERS):[],customers:rows.map(row=>({
+      return { page,total,canViewAll:all,canImport:supervisor,canDelete:supervisor,owners:all?Object.keys(CUSTOMER_OWNERS):[],customers:rows.map(row=>({
         id:row.id,name:row.name,email:row.email || '',owner:ownerNames[row.owner] || (row.owner===owner?'我':'业务员'),
         source:row.source,created_at:row.created_at,product:row.product,notes:row.notes,legacy:JSON.parse(row.legacy),canEdit:supervisor||row.owner===owner
       })) };
@@ -1224,6 +1224,14 @@ export class TencentDataStore {
           inserted++;
         }
         result = {inserted,existing,withoutEmail};
+      } else if (input.action === 'delete') {
+        if (!supervisor) fail('仅主管可以删除客户',403);
+        const id = text(input,'id',100);
+        if (!id) fail('请选择要删除的客户');
+        this.db.prepare('DELETE FROM customer_directory_emails WHERE customer_id=?').run(id);
+        const deleted = this.db.prepare('DELETE FROM customer_directory WHERE id=?').run(id);
+        if (!deleted.changes) fail('客户不存在或已删除',404);
+        result = { id, deleted:true };
       } else if (input.action === 'save') {
         const id = text(input,'id',100);
         const current = id ? this.db.prepare('SELECT * FROM customer_directory WHERE id=?').get(id) : null;

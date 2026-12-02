@@ -73,6 +73,47 @@ const RETIRED_FEATURE_TABLES = new Set(['tickets', 'ticket_messages', 'ticket_at
 
 const PUBLIC_RPC = new Set(['lookup_customer_tracking']);
 const SUPERVISOR_EMAIL = '505863160@qq.com';
+const OLD_FACTORY_NAME = '茄果';
+const FACTORY_NAME = '茹果';
+const FACTORY_TABLES = new Set(['orders','order_factories','partners','order_issues','internal_resource_tables']);
+
+function correctedFactoryName(value) {
+  if (typeof value !== 'string' || !value.includes(OLD_FACTORY_NAME)) return value;
+  return value.split('、').map(name=>name.trim()===OLD_FACTORY_NAME?FACTORY_NAME:name).join('、');
+}
+
+function correctedFactoryWorkbook(workbook) {
+  if (!workbook || typeof workbook!=='object') return workbook;
+  const headers = Array.isArray(workbook.headers) ? workbook.headers : [];
+  const columns = new Set(headers.flatMap((name,index)=>/(?:工厂|厂家)(?:名称)?$/.test(String(name).trim())?[index]:[]));
+  let changed = false;
+  const rows = Array.isArray(workbook.rows) ? workbook.rows.map(row=>{
+    if (Array.isArray(row)) {
+      const next = row.map((value,index)=>columns.has(index)?correctedFactoryName(value):value);
+      if (next.some((value,index)=>value!==row[index])) { changed=true; return next; }
+    } else if (row?.__cargo_pulse_resource_meta__) {
+      const next = correctedFactoryWorkbook(row);
+      if (next!==row) { changed=true; return next; }
+    }
+    return row;
+  }) : workbook.rows;
+  const sheets = Array.isArray(workbook.sheets) ? workbook.sheets.map(sheet=>{
+    const next = correctedFactoryWorkbook(sheet);
+    if (next!==sheet) changed = true;
+    return next;
+  }) : workbook.sheets;
+  return changed ? {...workbook, ...(rows ? {rows} : {}), ...(sheets ? {sheets} : {})} : workbook;
+}
+
+function correctedFactoryRecord(table, row) {
+  if (table==='internal_resource_tables') return correctedFactoryWorkbook(row);
+  const key = table==='partners' && row.kind==='factory' ? 'name'
+    : table==='order_issues' && row.category==='after_sales' ? 'factory'
+    : ['orders','order_factories'].includes(table) ? 'factory_name' : null;
+  if (!key) return row;
+  const value=correctedFactoryName(row[key]);
+  return value===row[key]?row:{...row,[key]:value};
+}
 const CUSTOMER_OWNERS = {Ella:'sales@inflatable-zone.com', Sherry:'sherry@inflatable-zone.com', Demi:'demi@inflatable-zone.com', Rayna:'rayna@inflatable-zone.com'};
 const CUSTOMER_SOURCES = new Set(['询盘','下单未付','电话','AI','其他']);
 const CUSTOMER_EMAIL = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
@@ -412,7 +453,7 @@ export class TencentDataStore {
   }
 
   put(table, row) {
-    const next = { ...row };
+    const next = { ...correctedFactoryRecord(table,row) };
     if (!next.id && table !== 'app_settings' && table !== 'internal_resource_tables') next.id = randomUUID();
     const id = String(next.id ?? next.key ?? next.resource_key);
     if (!id || id === 'undefined') throw Error(`缺少 ${table} 主键`);
@@ -420,6 +461,31 @@ export class TencentDataStore {
       .run(table, id, json(next));
     this.tableCache.delete(table);
     return next;
+  }
+
+  correctStoredFactoryName() {
+    this.db.exec('BEGIN IMMEDIATE');
+    const touched = new Set();
+    let count = 0;
+    try {
+      const update=this.db.prepare('UPDATE records SET data=? WHERE table_name=? AND record_id=?');
+      const tables=[...FACTORY_TABLES];
+      const query=this.db.prepare('SELECT table_name, record_id, data FROM records WHERE table_name IN ('+tables.map(()=>'?').join(',')+') AND instr(data,?)>0');
+      for (const {table_name,record_id,data} of query.all(...tables,OLD_FACTORY_NAME)) {
+        const row=JSON.parse(data), next=correctedFactoryRecord(table_name,row);
+        if (next===row) continue;
+        update.run(json(next),table_name,record_id);
+        touched.add(table_name);
+        count++;
+      }
+      this.db.exec('COMMIT');
+      return count;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    } finally {
+      for (const table of touched) this.tableCache.delete(table);
+    }
   }
 
   remove(table, ids) {
@@ -1269,7 +1335,7 @@ export class TencentDataStore {
   assignFollowerFactory(userId, order, input, fail) {
     if (!this.canReadAllOrders(userId)) fail('仅主管和跟单可以选择并保存工厂', 403);
     if (order.current_step !== FOLLOWER_CREATE) fail('订单已不在待跟单创建订单', 409);
-    const factory = typeof input.factory_name === 'string' ? input.factory_name.trim() : '';
+    const factory = correctedFactoryName(typeof input.factory_name === 'string' ? input.factory_name.trim() : '');
     if (!factory || factory.length > 120) fail(input.manual_factory === true ? '请输入工厂名称，最多 120 字' : '请选择工厂', 400);
     const known = BUILTIN_FOLLOWER_FACTORIES.has(factory) || this.all('partners').some(partner => partner.kind === 'factory' && partner.active !== false && String(partner.name || '').trim() === factory);
     if (!known && input.manual_factory !== true) fail('请选择已有工厂', 400);
@@ -1349,7 +1415,7 @@ export class TencentDataStore {
     const assignedFactory = String(order.factory_name || '').trim();
     if (!assignedFactory) fail('请先选择并保存工厂，再创建订单。', 400);
     const value = key => typeof input[key] === 'string' ? input[key].trim() : '';
-    const requestedFactory = value('factory_name');
+    const requestedFactory = correctedFactoryName(value('factory_name'));
     if (requestedFactory && requestedFactory !== assignedFactory) fail('工厂已保存，请通过更换工厂修改', 400);
     const orderNo = value('order_no');
     const products = Array.isArray(order.products) && order.products.length ? order.products : null;
@@ -1375,7 +1441,7 @@ export class TencentDataStore {
     const orderDate = beijingOrderDate(new Date(timestamp));
     const currentStep = inventory === 'stock' ? expectedStep : 'business_placed';
     const stepDeadline = inventory === 'stock' ? new Date(Date.parse(timestamp) + 86400000).toISOString() : null;
-    const names = [...new Set([assignedFactory, ...(Array.isArray(input.factory_names) ? input.factory_names : []), requestedFactory].map(name => String(name || '').trim()).filter(Boolean))];
+    const names = [...new Set([assignedFactory, ...(Array.isArray(input.factory_names) ? input.factory_names : []), requestedFactory].map(name => correctedFactoryName(String(name || '').trim())).filter(Boolean))];
     let next = {
       ...order,
       order_no: orderNo,
@@ -1659,7 +1725,7 @@ export class TencentDataStore {
       const id = userId + (afterSales ? ':after_sales:' : ':') + input.request_id, existing = all.find(issue => issue.id === id);
       if (existing) { if (!visible(existing)) fail('问题不存在或无权访问', 404); return decorate(existing); }
       const body = content();
-      const factory = typeof input.factory === 'string' ? input.factory.trim() : '';
+      const factory = correctedFactoryName(typeof input.factory === 'string' ? input.factory.trim() : '');
       if (afterSales && (!factory || factory.length > 120)) fail('请填写工厂名称，最多 120 字');
       const issue = { id, ...(afterSales ? { category: 'after_sales', factory } : {}), order_id: order.id, created_by: userId, creator_email: profile.email, status: 'waiting_follower', sequence: 1, created_at: timestamp, updated_at: timestamp, messages: [{ id: randomUUID(), sequence: 1, author_id: userId, author_email: profile.email, author_role: profile.role, kind: 'message', body, created_at: timestamp }] };
       this.put('order_issues', issue);
@@ -1925,7 +1991,7 @@ export class TencentDataStore {
     if (!this.isFollower(userId)) throw Object.assign(Error('没有操作权限'), { status: 403 });
     const { id, factory_names, ...fields } = input;
     const names = [...new Set([fields.factory_name, ...(Array.isArray(factory_names) ? factory_names : [])]
-      .map(value => String(value || '').trim()).filter(Boolean))];
+      .map(value => correctedFactoryName(String(value || '').trim())).filter(Boolean))];
     const stock = fields.inventory_mode === 'stock';
     const timestamp = now();
     const step = stock ? 'shipping_selection' : 'business_placed';
@@ -1965,7 +2031,7 @@ export class TencentDataStore {
       if (!['inventory', 'logistics'].includes(body?.resource_key)) {
         throw Object.assign(Error('Invalid workbook key'), { status: 400 });
       }
-      const row = { ...body, created_at: body.created_at || now() };
+      const row = correctedFactoryRecord(table,{ ...body, created_at: body.created_at || now() });
       const result = this.db.prepare(
         'insert into records(table_name,record_id,data) values(?,?,?) on conflict(table_name,record_id) do nothing'
       ).run(table, row.resource_key, json(row));

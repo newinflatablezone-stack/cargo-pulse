@@ -10,6 +10,37 @@ const CUSTOMER = 'Ada\n1 Main St, Austin, TX 78701\nada@example.com\n+1 55512345
 const BLOCKED = '请先选择并保存工厂，再创建订单。';
 const app = readFileSync(new URL('../app-v2.js', import.meta.url), 'utf8');
 
+test('factory spelling is corrected in historical rows and future saves', t => {
+  const store=new TencentDataStore(':memory:');
+  t.after(()=>store.db.close());
+  const raw=store.db.prepare('INSERT INTO records(table_name,record_id,data) VALUES(?,?,?)');
+  const records=[
+    ['orders','o',{id:'o',factory_name:'茄果、其他工厂',order_no:'#123',updated_at:'2026-11-01'}],
+    ['order_factories','of',{id:'of',factory_name:'茄果',completed_at:'2026-11-02'}],
+    ['partners','f',{id:'f',kind:'factory',name:'茄果'}],
+    ['partners','s',{id:'s',kind:'forwarder',name:'茄果'}],
+    ['order_issues','a',{id:'a',category:'after_sales',factory:'茄果'}],
+    ['internal_resource_tables','logistics',{resource_key:'logistics',headers:['产品名称','工厂'],rows:[
+      ['茄果','茄果'],{__cargo_pulse_resource_meta__:1,sheets:[{headers:['生产厂家名称'],rows:[['茄果']]}]}
+    ]}]
+  ];
+  for(const [table,id,row] of records)raw.run(table,id,JSON.stringify(row));
+  assert.equal(store.all('orders')[0].factory_name,'茄果、其他工厂');
+  assert.equal(store.correctStoredFactoryName(),5);
+  assert.deepEqual(store.all('orders')[0],{id:'o',factory_name:'茹果、其他工厂',order_no:'#123',updated_at:'2026-11-01'});
+  assert.deepEqual(store.all('order_factories')[0],{id:'of',factory_name:'茹果',completed_at:'2026-11-02'});
+  assert.equal(store.all('partners').find(row=>row.id==='f').name,'茹果');
+  assert.equal(store.all('partners').find(row=>row.id==='s').name,'茄果');
+  assert.equal(store.all('order_issues')[0].factory,'茹果');
+  const [values,meta]=store.all('internal_resource_tables')[0].rows;
+  assert.deepEqual(values,['茄果','茹果']);
+  assert.deepEqual(meta.sheets[0].rows,[['茹果']]);
+  assert.equal(store.correctStoredFactoryName(),0);
+  const follower=store.upsertAccount({email:'follower@example.com',role:'follower'});
+  store.put('orders',{id:'new',current_step:'follower_create'});
+  assert.equal(store.shopifyHandoff(follower.id,{action:'assign_factory',id:'new',factory_name:'茄果'}).factory_name,'茹果');
+});
+
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'cargo-factory-gate-'));
   const store = new TencentDataStore(join(dir, 'db.sqlite'));

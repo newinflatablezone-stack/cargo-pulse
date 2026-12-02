@@ -15,6 +15,7 @@ const LEGACY_KEY = process.env.LEGACY_SUPABASE_KEY || '';
 await mkdir(DATA_DIR, { recursive: true });
 await mkdir(UPLOAD_DIR, { recursive: true });
 const store = new TencentDataStore(DB_FILE);
+store.correctStoredFactoryName();
 
 // One-time cleanup of the closed test thread reported for order #8934.
 function archiveTestIssue8934() {

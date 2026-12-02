@@ -107,6 +107,9 @@ function correctedFactoryWorkbook(workbook) {
 
 function correctedFactoryRecord(table, row) {
   if (table==='internal_resource_tables') return correctedFactoryWorkbook(row);
+  if (table==='orders' && Array.isArray(row.products) && row.products.some(product=>correctedFactoryName(product?.factory_name)!==product?.factory_name)) {
+    row={...row,products:row.products.map(product=>product?.factory_name?{...product,factory_name:correctedFactoryName(product.factory_name)}:product)};
+  }
   const key = table==='partners' && row.kind==='factory' ? 'name'
     : table==='order_issues' && row.category==='after_sales' ? 'factory'
     : ['orders','order_factories'].includes(table) ? 'factory_name' : null;
@@ -1367,12 +1370,30 @@ export class TencentDataStore {
   assignFollowerFactory(userId, order, input, fail) {
     if (!this.canReadAllOrders(userId)) fail('仅主管和跟单可以选择并保存工厂', 403);
     if (order.current_step !== FOLLOWER_CREATE) fail('订单已不在待跟单创建订单', 409);
-    const factory = correctedFactoryName(typeof input.factory_name === 'string' ? input.factory_name.trim() : '');
-    if (!factory || factory.length > 120) fail(input.manual_factory === true ? '请输入工厂名称，最多 120 字' : '请选择工厂', 400);
-    const known = BUILTIN_FOLLOWER_FACTORIES.has(factory) || this.all('partners').some(partner => partner.kind === 'factory' && partner.active !== false && String(partner.name || '').trim() === factory);
-    if (!known && input.manual_factory !== true) fail('请选择已有工厂', 400);
-    const saved = this.put('orders', { ...order, factory_name: factory, updated_at: now() });
-    return { id: saved.id, factory_name: saved.factory_name, current_step: saved.current_step };
+    const known = new Set([...BUILTIN_FOLLOWER_FACTORIES,...this.all('partners')
+      .filter(partner=>partner.kind==='factory'&&partner.active!==false).map(partner=>String(partner.name||'').trim())]);
+    const perProduct=Object.hasOwn(input,'product_factories');
+    const readFactory = choice => {
+      const factory = correctedFactoryName(typeof choice?.factory_name==='string' ? choice.factory_name.trim() : '');
+      if (!factory || factory.length>120) {
+        if (choice?.manual_factory===true) fail('请输入工厂名称，最多 120 字',400);
+        fail(perProduct?'请为每个产品选择工厂':'请选择工厂',400);
+      }
+      if (!known.has(factory) && choice?.manual_factory!==true) fail('请选择已有工厂',400);
+      return factory;
+    };
+    const products=Array.isArray(order.products)?order.products:[];
+    if (perProduct && (!Array.isArray(input.product_factories) || products.length<2 || input.product_factories.length!==products.length)) {
+      fail('请为每个产品选择工厂',400);
+    }
+    if (perProduct && input.expected_order_updated_at!==(order.updated_at||'')) fail('订单已更新，请刷新后重新选择工厂',409);
+    const factories=perProduct?input.product_factories.map(readFactory):[readFactory(input)];
+    if (!perProduct && products.length>1 && products.some(product=>product.factory_name)) fail('订单已更新，请刷新后逐项选择工厂',409);
+    const assignments=(perProduct||products.some(product=>product.product_id))?products.map((product,index)=>({
+      ...product,product_id:product.product_id||randomUUID(),factory_name:factories[perProduct?index:0]
+    })):null;
+    const saved = this.put('orders', { ...order, factory_name: factories[0], updated_at: now(), ...(assignments?{products:assignments}:{}) });
+    return { id: saved.id, factory_name: saved.factory_name, current_step: saved.current_step, ...(assignments?{products:saved.products}:{}) };
   }
 
   placeShopifyOrder(profile, order, input, fail) {
@@ -1473,7 +1494,10 @@ export class TencentDataStore {
     const orderDate = beijingOrderDate(new Date(timestamp));
     const currentStep = inventory === 'stock' ? expectedStep : 'business_placed';
     const stepDeadline = inventory === 'stock' ? new Date(Date.parse(timestamp) + 86400000).toISOString() : null;
-    const names = [...new Set([assignedFactory, ...(Array.isArray(input.factory_names) ? input.factory_names : []), requestedFactory].map(name => correctedFactoryName(String(name || '').trim())).filter(Boolean))];
+    const lineFactories=products?.map(product=>product.factory_name||'')||[];
+    if (lineFactories.some(Boolean)&&lineFactories.some(name=>!name)) fail('请先为每个产品选择工厂',400);
+    const names = [...new Set((lineFactories.some(Boolean)?lineFactories:[assignedFactory, ...(Array.isArray(input.factory_names) ? input.factory_names : []), requestedFactory])
+      .map(name => correctedFactoryName(String(name || '').trim())).filter(Boolean))];
     let next = {
       ...order,
       order_no: orderNo,
@@ -1623,7 +1647,26 @@ export class TencentDataStore {
       business_user_id: null,
       updated_at: timestamp
     };
-    if (products) Object.assign(next,productOrderSummary(products));
+    if (products) {
+      const priorProducts=order.products||[];
+      if (priorProducts.some(product=>product.product_id)) {
+        const byId=new Map(priorProducts.filter(product=>product.product_id).map(product=>[product.product_id,product]));
+        const awaitingFactory=order.current_step===FOLLOWER_CREATE;
+        const hasIds=input.products.some(product=>Object.hasOwn(product,'product_id'));
+        products.forEach((product,index)=>{
+          let previous=byId.get(input.products[index].product_id);
+          if (!hasIds) {
+            const candidates=[...byId.values()].filter(line=>line.product_name===product.product_name);
+            if (candidates.length===1) previous=candidates[0];
+          }
+          product.product_id=previous?.product_id||randomUUID();
+          product.factory_name=previous?.factory_name||(awaitingFactory?null:order.factory_name);
+          byId.delete(product.product_id);
+        });
+        if (awaitingFactory) next.factory_name=products.every(product=>product.factory_name)?products[0].factory_name:null;
+      }
+      Object.assign(next,productOrderSummary(products));
+    }
     if (!products && (order.current_step === FOLLOWER_CREATE || order.requirements === order.abnormal_note)) next.requirements = note;
     this.db.exec('begin immediate');
     try {
@@ -2103,7 +2146,13 @@ export class TencentDataStore {
     if (method === 'PATCH') return matchesRows.map(row => {
       if (table === 'orders') this.assertShopifyHandoffWritable(row, body);
       let next = { ...row, ...body };
-      if (table === 'orders') next = this.preserveShopifyIdentity(this.normalizeOrderOwner(this.normalizeOrderDestination(next, userId, row), body), row);
+      if (table === 'orders') {
+        next = this.preserveShopifyIdentity(this.normalizeOrderOwner(this.normalizeOrderDestination(next, userId, row), body), row);
+        if (row.factory_name && next.factory_name!==row.factory_name && Array.isArray(row.products) && row.products.some(product=>product.factory_name===row.factory_name)) {
+          if (!String(next.factory_name||'').trim()) throw Object.assign(Error('请为该工厂负责的产品指定新工厂'),{status:400});
+          next.products=row.products.map(product=>product.factory_name===row.factory_name?{...product,factory_name:next.factory_name}:product);
+        }
+      }
       return project(this.put(table, next), url.searchParams.get('select'));
     });
     if (method === 'DELETE') {

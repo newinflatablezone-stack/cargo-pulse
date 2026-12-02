@@ -128,6 +128,35 @@ test('a merchandiser cannot create 待跟单创建订单 until a merchandiser or
   );
 });
 
+test('multi-product orders keep factory assignments per product and create one production record per factory', t => {
+  const { store, follower, business, order } = fixture(t);
+  const product = {quantity:1,size:'3 m',requirements:'照图',blower:'包风机',image_urls:['https://example.com/product.png']};
+  store.put('orders',{...order,products:[{...product,product_name:'拱门'},{...product,product_name:'滑梯'}],updated_at:'2026-12-01T00:00:00.000Z'});
+  const waiting=()=>store.all('orders').find(row=>row.id===order.id);
+  const assign=(product_factories,expected_order_updated_at=waiting().updated_at)=>store.shopifyHandoff(follower.id,{
+    action:'assign_factory',id:order.id,product_factories,expected_order_updated_at
+  });
+  const a={factory_name:'Factory A'}, b={factory_name:'手动工厂',manual_factory:true};
+  assert.throws(()=>assign([a]),{status:400});
+  assert.throws(()=>assign([a,b],'old version'),{status:409});
+  assert.deepEqual(assign([a,a]).products.map(row=>row.factory_name),['Factory A','Factory A']);
+  const split=assign([a,b]);
+  assert.deepEqual(split.products.map(row=>row.factory_name),['Factory A','手动工厂']);
+
+  const supplement=products=>store.updateSalespersonSupplement(business.id,{
+    id:order.id,products,business_name:'Demi',customer_info:CUSTOMER,shipping_mode:'domestic_express'
+  });
+  const [arch,slide]=split.products;
+  supplement([{...slide,product_name:'大型滑梯'},arch,{...product,product_name:'帐篷'}]);
+  assert.deepEqual(waiting().products.map(row=>row.factory_name),['手动工厂','Factory A',null]);
+  assert.throws(()=>store.shopifyHandoff(follower.id,createPayload()),{status:400,message:BLOCKED});
+  assign([b,a,a]);
+  const created=store.shopifyHandoff(follower.id,createPayload({factory_names:['额外工厂']}));
+  assert.equal(created.current_step,'business_placed');
+  assert.deepEqual(waiting().products.map(row=>row.factory_name),['手动工厂','Factory A','Factory A']);
+  assert.deepEqual(store.all('order_factories').map(row=>row.factory_name),['手动工厂','Factory A']);
+});
+
 function line(name) {
   const found = app.split('\n').find(item => item.startsWith('function ' + name + '('));
   assert.ok(found, name);

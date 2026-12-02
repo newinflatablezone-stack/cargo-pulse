@@ -22,7 +22,8 @@ export function productRowsHtml(order) {
       <dl><div><dt>尺寸</dt><dd>${escape(item.size || '—')}</dd></div>
       <div><dt>数量</dt><dd>${escape(item.quantity ?? '—')}</dd></div>
       <div><dt>风机／气泵</dt><dd>${escape(item.blower || '—')}</dd></div>
-      <div><dt>下单要求</dt><dd>${escape(item.requirements || '—')}</dd></div></dl>
+      <div><dt>下单要求</dt><dd>${escape(item.requirements || '—')}</dd></div>
+      ${item.factory_name?'<div><dt>工厂</dt><dd>'+escape(item.factory_name)+'</dd></div>':''}</dl>
       <div class="q-shopify-images" data-order-product-images="${index}">${(item.image_urls||[]).filter(url=>typeof url==='string'&&url.startsWith('https://')).map(url=>`<img src="${escape(url)}" width="84" loading="lazy" referrerpolicy="no-referrer" alt="产品图片">`).join('')}</div>
     </article>`).join('')+'</section>';
 }
@@ -75,7 +76,7 @@ export function mountOrderProductEditor(form, order, {upload, listUploads, sign}
     title.addEventListener('input',validateTitle);
     validateTitle();
     const gallery=node.querySelector('.q-shopify-images');
-    const row={node,fields,images:[],addImage(image){
+    const row={node,fields,productId:item.product_id,images:[],addImage(image){
       this.images.push(image);
       const frame=document.createElement('span');
       frame.className='product-image-frame';
@@ -129,8 +130,9 @@ export function mountOrderProductEditor(form, order, {upload, listUploads, sign}
   form.readOrderProducts=async (orderId,{draft=false}={})=>{
     const loadError=await ready;
     if(loadError)throw loadError;
-    const products=rows.map(({fields,images},index)=>{
+    const products=rows.map(({fields,images,productId},index)=>{
       const values=Object.fromEntries(fields.map(field=>[field.dataset.field,field.value.trim()]));
+      if(order?.products?.some(item=>item.product_id))values.product_id=productId||null;
       if(!draft){
         const nameError=productNameReminder(values.product_name);
         if(nameError)throw Error('第 '+(index+1)+' 行：'+nameError);

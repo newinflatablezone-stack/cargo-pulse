@@ -1520,6 +1520,13 @@ main.internal-resource-page-shell{width:100%;max-width:none!important;min-height
 .supervisor-sales-review .supervisor-sales-fields .wide{grid-column:1/-1}
 .supervisor-sales-review .supervisor-sales-fields dd{white-space:pre-wrap;overflow-wrap:anywhere}
 .factory-manual-field[hidden]{display:none}
+.product-factory-assignments{display:grid;gap:10px;margin:16px 0}
+.product-factory-bulk,.product-factory-line{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px;align-items:end;padding:12px;border:1px solid #dbe5e1;border-radius:10px}
+.product-factory-bulk{background:#f2f7f4}
+.product-factory-bulk>button{grid-column:1/-1;justify-self:start}
+.product-factory-line>b{grid-column:1/-1;overflow-wrap:anywhere}
+.product-factory-assignments label{margin:0}
+@media(max-width:600px){.product-factory-bulk,.product-factory-line{grid-template-columns:minmax(0,1fr)}}
 .extra-factories>.factory-manual-field{margin-top:10px}
 .extra-factories>.factory-manual-field input{width:100%;height:auto}
 .supervisor-sales-review .follower-factory-assign{margin-top:22px;padding:18px 0 0;border-top:1px solid #e2e7e3}

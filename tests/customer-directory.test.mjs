@@ -18,8 +18,12 @@ test('customer visibility is scoped to ownership while conflict checks cover eve
   assert.throws(()=>ask('follower','list'),{status:403});
   assert.deepEqual(ask('boss','import',batch),{inserted:2,existing:0,withoutEmail:1});
   assert.deepEqual(ask('boss','import',batch),{inserted:0,existing:2,withoutEmail:0});
-  assert.equal(ask('Ella','list').total,2);
-  assert.equal(ask('Sherry','list',{owner:'Demi'}).customers[0].name,'Legacy contact');
+  assert.equal(ask('Ella','list').total,1);
+  assert.equal(ask('Ella','list',{email_status:'missing'}).total,1);
+  assert.equal(ask('Demi','list',{email_status:'missing'}).total,0);
+  assert.equal(ask('Sherry','list').total,0);
+  const pending=ask('Sherry','list',{owner:'Demi',email_status:'missing'}).customers[0];
+  assert.equal(pending.name,'Legacy contact');
   assert.equal(ask('Sherry','list',{query:'second@example.com'}).total,0);
   const other=ask('Ella','list',{query:'second@example.com'}).customers[0];
   assert.equal(other.canEdit,false);
@@ -34,4 +38,9 @@ test('customer visibility is scoped to ownership while conflict checks cover eve
   assert.equal(saved.owner,'Sherry');
   assert.match(saved.created_at,/^\d{4}-\d{2}-\d{2}T/);
   assert.notEqual(saved.created_at.slice(0,10),'2000-01-01');
+  assert.throws(()=>ask('Sherry','save',{id:pending.id,name:pending.name,source:'其他',email:''}),{status:400});
+  assert.throws(()=>ask('Sherry','save',{id:pending.id,name:pending.name,source:'其他',email:'SECOND@example.com'}),{status:409});
+  ask('Sherry','save',{id:pending.id,name:pending.name,source:'其他',email:'restored@example.com'});
+  assert.equal(ask('Sherry','list',{email_status:'missing'}).total,0);
+  assert.equal(ask('Sherry','list',{query:'restored@example.com'}).customers[0].created_at,'2025-01-02');
 });

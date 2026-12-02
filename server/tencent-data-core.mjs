@@ -1080,6 +1080,9 @@ export class TencentDataStore {
         filters.push('c.owner=?');
         values.push(all ? ownerFilter : owner);
       }
+      const emailExists = 'EXISTS (SELECT 1 FROM customer_directory_emails e WHERE e.customer_id=c.id)';
+      const pending = input.email_status === 'missing';
+      filters.push(pending ? 'NOT '+emailExists : emailExists);
       if (query) {
         filters.push("(instr(lower(c.name),?) OR instr(lower(c.product),?) OR instr(lower(c.legacy),?) OR EXISTS (SELECT 1 FROM customer_directory_emails e WHERE e.customer_id=c.id AND instr(e.email,?)))");
         values.push(query,query,query,query);

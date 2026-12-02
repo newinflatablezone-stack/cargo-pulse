@@ -41,8 +41,10 @@ try{
     };
     if(!(await request({action:'list'}))?.canImport)throw Error('导入需要主管权限。');
     const result=await request({action:'import',customers});
-    const {total}=await request({action:'list'});
-    console.log(JSON.stringify({...result,total}));
+    const [{total:withEmail},{total:missingEmail}]=await Promise.all([
+      request({action:'list'}),request({action:'list',email_status:'missing'})
+    ]);
+    console.log(JSON.stringify({...result,total:withEmail+missingEmail,withEmail,missingEmail}));
   }
 }catch(error){
   console.error(error.message);

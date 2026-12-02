@@ -3,6 +3,8 @@
 .customer-heading{justify-content:space-between;margin-bottom:22px}
 .customer-heading h1{margin:10px 0 0;font-size:clamp(24px,4vw,34px)}
 .customer-back{padding:6px 10px}
+.customer-views{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}
+.customer-views button[aria-pressed=true]{color:#174438;background:#e6f3eb;border-color:#a9cdbb;font-weight:700}
 .customer-search input{flex:1;min-width:min(220px,100%)}
 .customer-search select{width:auto;min-width:125px}
 .customer-message,.customer-empty{color:#5c7169}

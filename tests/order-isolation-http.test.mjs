@@ -45,6 +45,27 @@ test('真实 HTTP：业务员互相不可见，图片链接绑定登录人，转
   assert.equal(image.headers.get('content-type'),'image/png');
   assert.equal(image.headers.get('x-content-type-options'),'nosniff');
   assert.match(image.headers.get('content-security-policy'), /sandbox/);
+  const png=await sharp({create:{width:2,height:2,channels:3,background:'#358140'}}).png().toBuffer();
+  for(const filename of ['product-image-clipboard','product-image-mislabeled.jpg']){
+    const object_path='a/'+filename;
+    const uploaded=await fetch(base+'/storage/v1/object/order-images/'+object_path,{
+      method:'POST',headers:{...headers(sessionA),'Content-Type':'application/octet-stream'},body:png
+    });
+    assert.equal(uploaded.status,200);
+    assert.equal((await fetch(base+'/rest/v1/order_images',{
+      method:'POST',headers:headers(sessionA),body:JSON.stringify({order_id:'a',object_path})
+    })).status,200);
+    const sign=await fetch(base+'/storage/v1/object/sign/order-images/'+object_path,{method:'POST',headers:headers(sessionA),body:'{}'});
+    assert.equal(sign.status,200);
+    const productUrl=base+'/storage/v1'+(await sign.json()).signedURL;
+    const product=await fetch(productUrl,{headers:{Cookie:cookie}});
+    assert.equal(product.status,200);
+    assert.equal(product.headers.get('content-type'),'image/png');
+    assert.equal(product.headers.get('content-disposition'),null);
+    assert.deepEqual(Buffer.from(await product.arrayBuffer()),png);
+    assert.equal((await fetch(productUrl,{headers:headers(sessionB)})).status,404);
+    store.remove('order_images',store.all('order_images').filter(row=>row.object_path===object_path).map(row=>row.id));
+  }
   const productPath='a/product-image-export.webp';
   store.put('order_images',{id:'export-1',order_id:'a',object_path:productPath});
   writeFileSync(join(uploads,productPath),'product-preview');

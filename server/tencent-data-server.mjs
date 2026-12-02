@@ -473,17 +473,27 @@ async function serveFactoryExportImage(res, url) {
 
 async function sendOrderImage(res, file, headers = {}) {
   const types = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp', '.avif': 'image/avif', '.svg': 'image/svg+xml', '.bmp': 'image/bmp', '.heic': 'image/heic', '.heif': 'image/heif', '.tif': 'image/tiff', '.tiff': 'image/tiff', '.ico': 'image/x-icon' };
-  const type = types[extname(file).toLowerCase()];
   const content = await readFile(file).catch(error => {
     if (error.code === 'ENOENT') throw Object.assign(Error('图片不存在'), { status: 404 });
     throw error;
   });
+  const productImage = /[/\\]product-image-/.test(file);
+  const type = (productImage && productImageType(content)) || types[extname(file).toLowerCase()];
   res.writeHead(200, {
     ...securityHeaders, 'Content-Length': content.length, 'Content-Type': type || 'application/octet-stream',
     ...(!type ? { 'Content-Disposition': 'attachment' } : {}),
     'Content-Security-Policy': "sandbox; default-src 'none'", 'Cache-Control': 'private, no-store', ...headers
   });
   res.end(content);
+}
+
+function productImageType(content) {
+  // Clipboard uploads and long filenames may have a missing or incorrect extension.
+  if (content.subarray(0, 8).toString('hex') === '89504e470d0a1a0a') return 'image/png';
+  if (content.subarray(0, 3).toString('hex') === 'ffd8ff') return 'image/jpeg';
+  if (['GIF87a', 'GIF89a'].includes(content.toString('ascii', 0, 6))) return 'image/gif';
+  if (content.toString('ascii', 0, 4) === 'RIFF' && content.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
+  if (content.toString('ascii', 4, 8) === 'ftyp' && ['avif', 'avis'].includes(content.toString('ascii', 8, 12))) return 'image/avif';
 }
 
 const AI_READ_TABLES = new Set([

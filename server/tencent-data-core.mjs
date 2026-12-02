@@ -1232,10 +1232,30 @@ export class TencentDataStore {
         if (!name || !CUSTOMER_EMAIL.test(email) || !CUSTOMER_SOURCES.has(source)) fail('请填写客户名称、有效邮箱和客户来源');
         const nameKey = customerNameKey(name);
         const existingEmails = current ? this.db.prepare('SELECT email FROM customer_directory_emails WHERE customer_id=? ORDER BY email').all(id).map(row=>row.email) : [];
-        if (!existingEmails.includes(email) && this.db.prepare('SELECT 1 FROM customer_directory_emails WHERE email=? AND customer_id<>? LIMIT 1').get(email,id)) {
-          fail('该邮箱已登记，请联系主管核对。',409);
+        if (!existingEmails.includes(email)) {
+          const conflicts = this.db.prepare(`
+            SELECT DISTINCT c.owner FROM customer_directory_emails e
+            JOIN customer_directory c ON c.id=e.customer_id
+            WHERE e.email=? AND c.id<>? ORDER BY c.owner
+          `).all(email,id);
+          if (conflicts.length) {
+            const names = new Set(conflicts.map(({owner:email})=>{
+              if (ownerNames[email]) return ownerNames[email];
+              const profile = this.all('profiles').find(row=>String(row.email||'').toLowerCase()===email);
+              return this.issueDisplayName(profile?.id,email);
+            }));
+            fail('该邮箱已由 '+[...names].join('、')+' 登记，请联系对应负责人核对。',409);
+          }
         }
-        const product = text(input,'product',2000), notes = text(input,'notes',8000);
+        let product, notes;
+        if (Object.hasOwn(input,'product_notes')) {
+          const combined = text(input,'product_notes',10001);
+          const previous = [current?.product,current?.notes].filter(Boolean).join('\n').trim();
+          [product,notes] = current && combined===previous ? [current.product,current.notes] : [combined,''];
+        } else {
+          product = text(input,'product',2000);
+          notes = text(input,'notes',8000);
+        }
         const contact = current ? JSON.parse(current.legacy) : {};
         for (const key of ['phone','country']) {
           if (Object.hasOwn(input,key)) contact[key] = text(input,key,2000);

@@ -30,11 +30,15 @@ test('customer visibility is scoped to ownership while conflict checks cover eve
   assert.equal(other.legacy.phone,'+1 555 0100');
   assert.equal(other.legacy.country,'美国');
   assert.throws(()=>ask('Ella','save',{id:other.id}),{status:404});
-  assert.throws(()=>ask('Sherry','save',{name:'New',source:'AI',email:'SECOND@example.com'}),{status:409});
+  assert.throws(()=>ask('Sherry','save',{name:'New',source:'AI',email:' SECOND@example.com '}),{
+    status:409,message:'该邮箱已由 Demi 登记，请联系对应负责人核对。'
+  });
   assert.throws(()=>ask('Sherry','save',{name:'New',source:'website',email:'new@example.com'}),{status:400});
   const fields={name:'Other Client',source:'询盘',email:'new@example.com',created_at:'2000-01-01'};
   const {id}=ask('Sherry','save',fields);
-  assert.throws(()=>ask('Demi','save',{...fields,name:'Different customer name'}),{status:409});
+  assert.throws(()=>ask('Demi','save',{...fields,name:'Different customer name'}),{
+    status:409,message:'该邮箱已由 Sherry 登记，请联系对应负责人核对。'
+  });
   const saved=ask('Sherry','list',{query:'new@example.com'}).customers[0];
   assert.equal(saved.id,id);
   assert.equal(saved.owner,'Sherry');
@@ -56,4 +60,24 @@ test('customer visibility is scoped to ownership while conflict checks cover eve
   ask('Sherry','save',{id:pending.id,name:pending.name,source:'其他',email:'restored@example.com'});
   assert.equal(ask('Sherry','list',{email_status:'missing'}).total,0);
   assert.equal(ask('Sherry','list',{query:'restored@example.com'}).customers[0].created_at,'2025-01-02');
+
+  ask('boss','import',{customers:[{owner:'Ella',name:'Existing customer',created_at:'2025-02-03',emails:['second@example.com']}]});
+  assert.throws(()=>ask('Sherry','save',{...contactFields,email:'second@example.com'}),{
+    status:409,message:'该邮箱已由 Demi、Ella 登记，请联系对应负责人核对。'
+  });
+  assert.equal(ask('Sherry','list',{query:'second@example.com'}).total,0);
+
+  const productFields={name:'Product notes customer',email:'product@example.com',source:'AI'};
+  const combined='充气滑梯\n下周跟进';
+  const legacyId=ask('Sherry','save',{...productFields,product:'充气滑梯',notes:'下周跟进'}).id;
+  const readProduct=()=>ask('Sherry','list',{query:'product@example.com'}).customers[0];
+  ask('Sherry','save',{...productFields,id:legacyId,product_notes:combined,phone:'12345'});
+  assert.equal(readProduct().product,'充气滑梯');
+  assert.equal(readProduct().notes,'下周跟进');
+  ask('Sherry','save',{...productFields,id:legacyId,product_notes:combined+'\n已发报价'});
+  assert.equal(readProduct().product,combined+'\n已发报价');
+  assert.equal(readProduct().notes,'');
+  assert.equal(ask('Sherry','list',{query:'已发报价'}).total,1);
+  ask('Sherry','save',{...productFields,id:legacyId,product_notes:''});
+  assert.equal(readProduct().product,'');
 });

@@ -1127,15 +1127,9 @@ export class TencentDataStore {
         const name = text(input,'name',1000), email = text(input,'email',254).toLowerCase(), source = text(input,'source',30);
         if (!name || !CUSTOMER_EMAIL.test(email) || !CUSTOMER_SOURCES.has(source)) fail('请填写客户名称、有效邮箱和客户来源');
         const nameKey = customerNameKey(name);
-        if (!nameKey) fail('请输入有效的客户名称');
         const existingEmails = current ? this.db.prepare('SELECT email FROM customer_directory_emails WHERE customer_id=? ORDER BY email').all(id).map(row=>row.email) : [];
         if (!existingEmails.includes(email) && this.db.prepare('SELECT 1 FROM customer_directory_emails WHERE email=? AND customer_id<>? LIMIT 1').get(email,id)) {
           fail('该邮箱已登记，请联系主管核对。',409);
-        }
-        const sameName = nameKey!==current?.name_key && this.db.prepare('SELECT 1 FROM customer_directory WHERE name_key=? AND id<>? LIMIT 1').get(nameKey,id);
-        if (sameName && input.confirm_name!==true) {
-          this.db.exec('ROLLBACK');
-          return {conflict:'name'};
         }
         const product = text(input,'product',2000), notes = text(input,'notes',8000);
         const savedId = id || randomUUID();

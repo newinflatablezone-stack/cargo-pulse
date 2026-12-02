@@ -27,8 +27,8 @@ test('customer visibility is scoped to ownership while conflict checks cover eve
   assert.throws(()=>ask('Sherry','save',{name:'New',source:'AI',email:'SECOND@example.com'}),{status:409});
   assert.throws(()=>ask('Sherry','save',{name:'New',source:'website',email:'new@example.com'}),{status:400});
   const fields={name:'Other Client',source:'询盘',email:'new@example.com',created_at:'2000-01-01'};
-  assert.deepEqual(ask('Sherry','save',fields),{conflict:'name'});
-  const {id}=ask('Sherry','save',{...fields,confirm_name:true});
+  const {id}=ask('Sherry','save',fields);
+  assert.throws(()=>ask('Demi','save',{...fields,name:'Different customer name'}),{status:409});
   const saved=ask('Sherry','list',{query:'new@example.com'}).customers[0];
   assert.equal(saved.id,id);
   assert.equal(saved.owner,'Sherry');

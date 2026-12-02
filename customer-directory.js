@@ -75,11 +75,7 @@ export async function mountCustomerDirectory(page,{api,onClose}) {
       error.textContent='';
       const fields={...Object.fromEntries(new FormData(form)),id:customer?.id||''};
       try{
-        let response=await request('save',fields);
-        if(response.conflict==='name'){
-          if(!window.confirm('已有相同名称的客户。确认是不同客户后再继续保存。'))return;
-          response=await request('save',{...fields,confirm_name:true});
-        }
+        const response=await request('save',fields);
         if(!response.id)throw Error('客户保存失败。');
         dialog.close();
         await load(customer?result.page:1);

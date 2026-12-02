@@ -172,6 +172,17 @@ export function shopifyLineSummary(items) {
   return { product_name: names.join(' / '), quantity: counted && Number.isSafeInteger(quantity) ? quantity : null };
 }
 
+export function shopifyExtraCostLine(name) {
+  return /^(?:extra\s+(?:shipping\s+)?cost\b|(?:extra|additional)\s+(?:shipping|freight)\s+(?:fee|charge|cost)\b)/i
+    .test(String(name || '').normalize('NFKC').trim());
+}
+
+function onlyShopifyExtraCosts(row) {
+  return Array.isArray(row.products) && row.products.length
+    ? row.products.every(product=>shopifyExtraCostLine(product?.product_name))
+    : String(row.product_name || row.shopify_product_name || '').split(' / ').every(shopifyExtraCostLine);
+}
+
 export function shopifyShippingChoice(text) {
   const value = String(text || '');
   // Whole words, so "overseas" or "season" is not 海运. Both words together,
@@ -815,6 +826,26 @@ export class TencentDataStore {
     return new Set(ids.filter(id => /^gid:\/\/shopify\/Order\/\d+$/.test(id || '')));
   }
 
+  archiveUnclaimedShopifyExtraCosts() {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const timestamp = now();
+      const rows = this.all('orders').filter(order=>!order.deleted_at &&
+        order.current_step===SALES_SUPPLEMENT && order.shopify_order_id && onlyShopifyExtraCosts(order));
+      for (const order of rows) {
+        this.put('orders',{...order,deleted_at:timestamp,updated_at:timestamp});
+        this.closeOpenShopifyIntake(order.order_no,order.shopify_order_id,null,timestamp);
+      }
+      this.db.exec('COMMIT');
+      return rows.length;
+    } catch(error) {
+      this.db.exec('ROLLBACK');
+      this.tableCache.delete('orders');
+      this.tableCache.delete('shopify_order_intake');
+      throw error;
+    }
+  }
+
   archiveFullyRefundedShopifyOrder(source) {
     const id = source?.id;
     if (source?.displayFinancialStatus !== 'REFUNDED' || !/^gid:\/\/shopify\/Order\/\d+$/.test(id || '')) return 0;
@@ -951,6 +982,7 @@ export class TencentDataStore {
       this.archiveFullyRefundedShopifyOrder({ ...row, id: row.shopify_order_id || row.id });
       return null;
     }
+    if (row && onlyShopifyExtraCosts(row)) return null;
     const live = options.live !== false;
     this.db.exec('begin immediate');
     try {
@@ -1020,7 +1052,7 @@ export class TencentDataStore {
     try {
       const open = this.all('shopify_order_intake').filter(row => !row.submitted_at);
       for (const row of open) {
-        if (this.meta('dismissed-shopify-order:' + row.id)) {
+        if (this.meta('dismissed-shopify-order:' + row.id) || onlyShopifyExtraCosts(row)) {
           this.closeOpenShopifyIntake('', row.id, null, now());
           continue;
         }

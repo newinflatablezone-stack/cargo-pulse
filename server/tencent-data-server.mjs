@@ -3,7 +3,7 @@ import { isIP } from 'node:net';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { dirname, extname, join, normalize } from 'node:path';
-import { TencentDataStore, TABLES, isPublicRequest, lookupCustomerTracking, shopifyLineSummary, shopifyVariantChoices, shopifyGraphqlErrorDetail, shopifyCustomerInfo, SHOPIFY_IMPORT_START, SHOPIFY_EXPLICIT_ORDER_NUMBERS, shopifySyncEligible } from './tencent-data-core.mjs';
+import { TencentDataStore, TABLES, isPublicRequest, lookupCustomerTracking, shopifyLineSummary, shopifyVariantChoices, shopifyGraphqlErrorDetail, shopifyCustomerInfo, SHOPIFY_IMPORT_START, SHOPIFY_EXPLICIT_ORDER_NUMBERS, shopifySyncEligible, shopifyExtraCostLine } from './tencent-data-core.mjs';
 
 const PORT = Number(process.env.PORT || 8788);
 const DATA_DIR = process.env.CARGO_PULSE_DATA_DIR || '/var/lib/cargo-pulse/data';
@@ -16,6 +16,7 @@ await mkdir(DATA_DIR, { recursive: true });
 await mkdir(UPLOAD_DIR, { recursive: true });
 const store = new TencentDataStore(DB_FILE);
 store.correctStoredFactoryName();
+store.archiveUnclaimedShopifyExtraCosts();
 
 // One-time cleanup of the closed test thread reported for order #8934.
 function archiveTestIssue8934() {
@@ -702,7 +703,9 @@ function startShopifySync(store, env = process.env) {
               connection=result.order.lineItems;
               items.push(...connection.nodes);
             }
-            if(store.importShopifyOrder(mapShopifyOrder(order,items))) changed += 1;
+            const productItems=items.filter(item=>!shopifyExtraCostLine(item.name));
+            if(items.length&&!productItems.length)continue;
+            if(store.importShopifyOrder(mapShopifyOrder(order,productItems))) changed += 1;
           }
           after=orders.pageInfo.hasNextPage?orders.pageInfo.endCursor:null;
         }while(after);

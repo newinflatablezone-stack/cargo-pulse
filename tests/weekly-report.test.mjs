@@ -125,6 +125,11 @@ test('empty weekly report input is rejected before a request would be sent', () 
   assert.equal(bodyOnly.message, EMPTY_WEEKLY_REPORT_MESSAGE);
   assert.equal(validateWeeklyReportInput({ inquiries: '1', body: '已记录' }).value.body, '已记录');
   assert.equal(validateWeeklyReportInput({ inquiries: '1.5' }).ok, false);
+  assert.equal(validateWeeklyReportInput({ ai_inquiries: '3' }).value.ai_inquiries, '3');
+  assert.equal(validateWeeklyReportInput({ ai_inquiries: '1.5' }).ok, false);
+  assert.deepEqual(sumWeeklyReports([{inquiries:'2',ai_inquiries:'3'},{inquiries:'4',ai_inquiries:'5'},{inquiries:'1'}]),{
+    inquiries:'7',ai_inquiries:'8',calls:'0',unpaid_orders:'0',performance:'0'
+  });
   assert.equal(validateWeeklyReportInput({ performance: '-1' }).ok, false);
   assert.equal(validateWeeklyReportInput({ performance: '5189.15' }).value.performance, '5189.15');
   const source = readFileSync(new URL('../weekly-report.js', import.meta.url), 'utf8');
@@ -281,9 +286,9 @@ test('shared monthly summary is the same for viewers and salespeople, and a week
   const own = submit.slice(submit.indexOf('data-own="true"'), submit.indexOf('</tbody>', submit.indexOf('data-own="true"')));
   assert.match(own, />Sherry</);
   assert.equal(own.includes('<input'), false);
-  assert.deepEqual([...own.matchAll(/data-metric="(inquiries|unpaid_orders|calls|performance)"/g)].map(match => match[1]).filter((metric, index, all) => all.indexOf(metric) === index), ['inquiries', 'unpaid_orders', 'calls', 'performance']);
+  assert.deepEqual([...own.matchAll(/data-metric="(inquiries|ai_inquiries|unpaid_orders|calls|performance)"/g)].map(match => match[1]).filter((metric, index, all) => all.indexOf(metric) === index), ['inquiries', 'ai_inquiries', 'unpaid_orders', 'calls', 'performance']);
   const labels = [...own.matchAll(/<th class="sheet-label">([^<]+)<\/th>/g)].map(match => match[1]);
-  assert.deepEqual(labels, ['询盘', '下单未付', '电话', '业绩', '备注']);
+  assert.deepEqual(labels, ['后台询盘', 'AI 询盘', '下单未付', '电话', '业绩', '备注']);
   assert.equal(own.includes('class="sheet-label">周报<'), false);
   const kept = renderWeeklyReport({
     access: 'submit',
@@ -311,7 +316,7 @@ test('shared monthly summary is the same for viewers and salespeople, and a week
   assert.equal(unsaved.includes('<form'), false);
   assert.equal(unsaved.includes('导出 Excel'), false);
   const unsavedOwn = unsaved.slice(unsaved.indexOf('data-own="true"'), unsaved.indexOf('</tbody>', unsaved.indexOf('data-own="true"')));
-  assert.equal(unsavedOwn.match(/<input /g).length, 4);
+  assert.equal(unsavedOwn.match(/<input /g).length, 5);
   assert.match(unsavedOwn, /<textarea name="note"/);
   assert.equal(unsavedOwn.includes('class="sheet-label">周报<'), false);
   assert.equal(unsaved.match(/class="weekly-report-save"/g).length, 1);
@@ -325,6 +330,7 @@ test('shared monthly summary is the same for viewers and salespeople, and a week
   assert.match(unsavedOwn, /name="note" data-week="2026-11-12"/);
   assert.equal(unsavedOwn.includes('name="inquiries" data-week="2026-10-29"'), false);
   assert.match(unsavedOwn, /name="inquiries" data-week="2026-11-12"/);
+  assert.match(unsavedOwn, /name="ai_inquiries" data-week="2026-11-12"/);
   assert.equal((unsavedOwn.match(/class="weekly-report-save"/g) || []).length, 1);
   const currentOpen = renderWeeklyReport({
     access: 'submit',
@@ -336,7 +342,7 @@ test('shared monthly summary is the same for viewers and salespeople, and a week
   assert.equal(currentOpen.match(/class="weekly-report-save"/g).length, 1);
   assert.match(currentOpen, /data-week="2026-11-19"/);
   const currentOwn = currentOpen.slice(currentOpen.indexOf('data-own="true"'), currentOpen.indexOf('</tbody>', currentOpen.indexOf('data-own="true"')));
-  assert.equal(currentOwn.match(/<input /g).length, 4);
+  assert.equal(currentOwn.match(/<input /g).length, 5);
   assert.equal(currentOwn.includes('value="22"'), false);
   assert.match(currentOwn, />22</);
   assert.match(currentOwn, />15149</);
@@ -425,16 +431,19 @@ test('salespeople can save and update only their own week; Ella, the supervisor,
   assert.equal(store.all('weekly_reports').length, 0);
   assert.throws(() => saved(store, sherry, { week_start: '2026-11-18' }), error => error.status === 400);
   assert.throws(() => saved(store, sherry, { inquiries: '6.2' }), error => error.status === 400);
+  assert.throws(() => saved(store, sherry, { ai_inquiries: '-2' }), error => error.status === 400);
   assert.equal(store.all('weekly_reports').length, 0);
   const first = saved(store, sherry, { performance: '5189.15', note: ' 提交时的备注 ' });
   assert.equal(first.report.performance, '5189.15');
+  assert.equal(first.report.ai_inquiries, null);
   assert.equal(first.report.note, '提交时的备注');
   assert.equal(first.report.salesperson_name, 'Sherry');
   assert.equal(first.report.week_end, '2026-11-18');
   assert.equal(JSON.stringify(first).includes('@'), false);
   store.put('weekly_reports', { ...store.all('weekly_reports')[0], note: '历史备注' });
-  const updated = saved(store, sherry, { inquiries: '9', calls: '4', unpaid_orders: '2', performance: '15149', body: '已更新' });
+  const updated = saved(store, sherry, { inquiries: '9', ai_inquiries:'3', calls: '4', unpaid_orders: '2', performance: '15149', body: '已更新' });
   assert.equal(updated.report.inquiries, '9');
+  assert.equal(updated.report.ai_inquiries, '3');
   assert.equal(updated.report.body, '已更新');
   assert.equal(updated.report.note, '历史备注');
   const changeNote = (user, note, extra = {}) => store.weeklyReport(user.id, { action: 'save_note', id: first.report.id, note, ...extra });
@@ -444,6 +453,7 @@ test('salespeople can save and update only their own week; Ella, the supervisor,
   const edited = changeNote(sherry, '更新的备注', { inquiries: '99', body: '不应覆盖正文' });
   assert.equal(edited.report.note, '更新的备注');
   assert.equal(edited.report.inquiries, '9');
+  assert.equal(edited.report.ai_inquiries, '3');
   assert.equal(edited.report.body, '已更新');
   assert.equal(changeNote(sherry, '').report.note, '');
   assert.equal(store.all('weekly_reports').length, 1);

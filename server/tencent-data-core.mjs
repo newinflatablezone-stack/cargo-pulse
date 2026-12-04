@@ -1947,6 +1947,7 @@ export class TencentDataStore {
       week_start: row.week_start,
       week_end: row.week_end,
       inquiries: row.inquiries ?? null,
+      ai_inquiries: row.ai_inquiries ?? null,
       calls: row.calls ?? null,
       unpaid_orders: row.unpaid_orders ?? null,
       performance: row.performance ?? null,
@@ -1965,17 +1966,18 @@ export class TencentDataStore {
   saveWeeklyReport(userId, access, body) {
     if (access !== 'submit') throw Object.assign(Error('只能查看周报，不能保存'), { status: 403 });
     const week = String(body?.week_start || '').trim() ? weeklyThursday(String(body.week_start).trim()) : beijingWeekRange(new Date());
-    const inquiries = parseWeeklyStoredNumber(body?.inquiries, true, '询盘');
+    const id = `${userId}:${week.week_start}`;
+    const existing = this.all(WEEKLY_REPORTS).find(row => row.id === id);
+    const inquiries = parseWeeklyStoredNumber(body?.inquiries, true, '后台询盘');
+    const aiInquiries = Object.hasOwn(body, 'ai_inquiries') ? parseWeeklyStoredNumber(body.ai_inquiries, true, 'AI 询盘') : existing?.ai_inquiries ?? null;
     const calls = parseWeeklyStoredNumber(body?.calls, true, '电话');
     const unpaidOrders = parseWeeklyStoredNumber(body?.unpaid_orders, true, '下单未付');
     const performance = parseWeeklyStoredNumber(body?.performance, false, '业绩');
     const text = String(body?.body ?? '').trim();
     if (text.length > 8000) throw Object.assign(Error('周报内容过长'), { status: 400 });
-    if (inquiries == null && calls == null && unpaidOrders == null && performance == null && !text) {
+    if (inquiries == null && aiInquiries == null && calls == null && unpaidOrders == null && performance == null && !text) {
       throw Object.assign(Error(EMPTY_WEEKLY_REPORT_MESSAGE), { status: 400 });
     }
-    const id = `${userId}:${week.week_start}`;
-    const existing = this.all(WEEKLY_REPORTS).find(row => row.id === id);
     const note = Object.hasOwn(body, 'note') ? this.parseWeeklyReportNote(body.note) : String(existing?.note || '');
     const saved = this.put(WEEKLY_REPORTS, {
       id,
@@ -1984,6 +1986,7 @@ export class TencentDataStore {
       week_start: week.week_start,
       week_end: week.week_end,
       inquiries,
+      ai_inquiries: aiInquiries,
       calls,
       unpaid_orders: unpaidOrders,
       performance,

@@ -4,7 +4,8 @@
 
 export const EMPTY_WEEKLY_REPORT_MESSAGE = '请先填写周报内容，再保存';
 export const WEEKLY_REPORT_FIELDS = Object.freeze([
-  ['inquiries', '询盘', true],
+  ['inquiries', '后台询盘', true],
+  ['ai_inquiries', 'AI 询盘', true],
   ['calls', '电话', true],
   ['unpaid_orders', '下单未付', true],
   ['performance', '业绩', false]
@@ -186,6 +187,7 @@ export function addDecimal(values) {
 export function sumWeeklyReports(rows) {
   return {
     inquiries: addDecimal(rows.map(row => row.inquiries)),
+    ai_inquiries: addDecimal(rows.map(row => row.ai_inquiries)),
     calls: addDecimal(rows.map(row => row.calls)),
     unpaid_orders: addDecimal(rows.map(row => row.unpaid_orders)),
     performance: addDecimal(rows.map(row => row.performance))
@@ -236,7 +238,8 @@ export function groupWeeklyReportsByMonth(reports = []) {
 
 const PREFERRED_SALESPEOPLE = ['Sherry', 'Demi', 'Rayna'];
 const SHEET_METRICS = [
-  ['inquiries', '询盘', false],
+  ['inquiries', '后台询盘', false],
+  ['ai_inquiries', 'AI 询盘', false],
   ['unpaid_orders', '下单未付', false],
   ['calls', '电话', false],
   ['performance', '业绩', true]
@@ -444,7 +447,8 @@ export async function mountWeeklyReport(page, { api, onClose, today = () => new 
         }
         return;
       }
-      const input = { week_start: week, inquiries: field('inquiries'), calls: field('calls'), unpaid_orders: field('unpaid_orders'), performance: field('performance'), body: button.dataset.body || '' };
+      const metrics = Object.fromEntries(WEEKLY_REPORT_FIELDS.map(([key]) => [key, field(key)]));
+      const input = { week_start: week, ...metrics, body: button.dataset.body || '' };
       const parsed = validateWeeklyReportInput(input);
       if (!parsed.ok) {
         if (error) error.textContent = parsed.message;

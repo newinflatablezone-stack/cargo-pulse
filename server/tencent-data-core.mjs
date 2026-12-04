@@ -836,6 +836,13 @@ export class TencentDataStore {
     return new Set(ids.filter(id => /^gid:\/\/shopify\/Order\/\d+$/.test(id || '')));
   }
 
+  shopifyLegacyNumbersToCheckForRefunds() {
+    return new Set(this.all('orders').filter(order=>!order.deleted_at &&
+      !/^gid:\/\/shopify\/Order\/\d+$/.test(order.shopify_order_id || order.id || '') &&
+      extractCustomerContacts(order.customer_info).emails.length
+    ).map(order=>orderNumberKey(order.order_no)).filter(number=>/^\d+$/.test(number)));
+  }
+
   archiveUnclaimedShopifyExtraCosts() {
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -856,20 +863,29 @@ export class TencentDataStore {
     }
   }
 
-  archiveFullyRefundedShopifyOrder(source) {
+  archiveFullyRefundedShopifyOrder(source, {matchLegacy=false} = {}) {
     const id = source?.id;
     if (source?.displayFinancialStatus !== 'REFUNDED' || !/^gid:\/\/shopify\/Order\/\d+$/.test(id || '')) return 0;
     const dismissal = 'dismissed-shopify-order:' + id;
-    if (this.meta(dismissal) === 'fully_refunded') return 0;
+    if (!matchLegacy && this.meta(dismissal) === 'fully_refunded') return 0;
+    const number = orderNumberKey(source.name);
+    const email = String(source.email||'').trim().toLowerCase();
     const timestamp = now();
     let archived = 0;
     this.db.exec('begin immediate');
     try {
       this.setMeta(dismissal, 'fully_refunded');
       for (const order of this.all('orders')) {
-        if ((order.shopify_order_id || order.id) !== id || order.shopify_fully_refunded_at) continue;
+        if (order.shopify_fully_refunded_at) continue;
+        const localId = order.shopify_order_id || order.id;
+        const legacyMatch = matchLegacy && !order.deleted_at && /^\d+$/.test(number) && orderNumberKey(order.order_no)===number &&
+          (!order.shopify_order_id || String(order.shopify_order_id)===id.split('/').at(-1)) &&
+          !/^gid:\/\/shopify\/Order\/\d+$/.test(localId||'') &&
+          email && extractCustomerContacts(order.customer_info).emails.includes(email);
+        if (localId!==id && !legacyMatch) continue;
         this.put('orders', {
           ...order, deleted_at: order.deleted_at || timestamp,
+          shopify_order_id: id,
           shopify_fully_refunded_at: timestamp, updated_at: timestamp
         });
         if (!order.deleted_at) archived++;

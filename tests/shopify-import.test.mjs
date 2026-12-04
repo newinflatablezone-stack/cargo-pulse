@@ -137,9 +137,14 @@ test('the sync skips full refunds, archives existing Shopify orders, and keeps p
   const feeOnly = { ...current, id:base+'9089', name:'#9089', lineItems:{nodes:[fee],pageInfo:{hasNextPage:false}} };
   const freshFull = { id: base + '9052', name: '#9052', requiresShipping: true, displayFinancialStatus: 'REFUNDED', createdAt: SHOPIFY_IMPORT_START };
   const legacy = { id: base + '9040', displayFinancialStatus: 'REFUNDED' };
+  const unlinked = {id:base+'9044',name:'#9044',email:'Buyer@example.com',displayFinancialStatus:'REFUNDED'};
+  const unlinkedPartial = {id:base+'9043',name:'#9043',email:unlinked.email,displayFinancialStatus:'PARTIALLY_REFUNDED'};
   const oldLocal = store.importShopifyOrder({ id: legacy.id, order_no: '#9040', product_name: '旧订单', quantity: 1 });
   store.put('orders', { ...oldLocal, current_step: 'production' });
   store.put('orders', { id: 'manual-same-number', order_no: '#9052', current_step: 'production' });
+  store.put('orders', {id:'unlinked-full',order_no:'#9044',current_step:'rendering',customer_info:'buyer@example.com'});
+  store.put('orders', {id:'unlinked-partial',order_no:'#9043',current_step:'production',customer_info:'buyer@example.com'});
+  store.put('orders', {id:'unrelated-contact',order_no:'9044',current_step:'production',customer_info:'other@example.com'});
   store.put('shopify_order_intake', { id: freshFull.id, order_no: '#9052' });
   const calls = [];
   let tick;
@@ -150,8 +155,10 @@ test('the sync skips full refunds, archives existing Shopify orders, and keeps p
     async fetch(_url, request) {
       const { query, variables } = JSON.parse(request.body);
       calls.push({ query, variables });
+      const orderNodes=variables.query?.startsWith('created_at:')?[current,freshFull,feeOnly]:
+        variables.query==='financial_status:refunded'?[unlinked,unlinkedPartial]:[];
       const data = query.includes('ImportedOrderRefundStatus') ? { nodes: [legacy, null] } : {
-        orders: { nodes: variables.query.startsWith('created_at:') ? [current, freshFull, feeOnly] : [], pageInfo: { hasNextPage: false } }
+        orders: { nodes:orderNodes, pageInfo: { hasNextPage: false } }
       };
       return { ok: true, json: async () => ({ data }) };
     }
@@ -169,6 +176,11 @@ test('the sync skips full refunds, archives existing Shopify orders, and keeps p
   assert.equal(Boolean(byId('manual-same-number').deleted_at), false);
   assert.ok(byId(oldLocal.id).deleted_at);
   assert.equal(byId(oldLocal.id).current_step, 'production');
+  assert.ok(byId('unlinked-full').shopify_fully_refunded_at);
+  assert.equal(byId('unlinked-full').shopify_order_id,unlinked.id);
+  assert.equal(byId('unlinked-partial').deleted_at,undefined);
+  assert.equal(byId('unrelated-contact').deleted_at,undefined);
+  assert.equal(store.shopifyOrderNeedsRefresh(unlinked.name,unlinked.id,true),false);
   assert.ok(store.all('shopify_order_intake').find(row => row.id === freshFull.id).submitted_at);
   assert.equal(store.shopifyOrderNeedsRefresh('#9052', freshFull.id, true), false);
   assert.deepEqual(calls.find(call => call.query.includes('ImportedOrderRefundStatus')).variables.ids, [legacy.id]);

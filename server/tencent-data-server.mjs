@@ -607,6 +607,12 @@ const refundStatusQuery = `query ImportedOrderRefundStatus($ids: [ID!]!) {
     ... on Order { id displayFinancialStatus }
   }
 }`;
+const legacyRefundQuery = `query ConfirmRefundedOrders($query: String!, $after: String) {
+  orders(first: 50, after: $after, query: $query) {
+    nodes { id name displayFinancialStatus email }
+    pageInfo { hasNextPage endCursor }
+  }
+}`;
 const lineQuery = `query ImportOrderItems($id: ID!, $after: String) {
   order(id: $id) {
     lineItems(first: 100, after: $after) {
@@ -720,8 +726,12 @@ function startShopifySync(store, env = process.env) {
           after=orders.pageInfo.hasNextPage?orders.pageInfo.endCursor:null;
         }while(after);
       }
-      await importSearch("created_at:>='"+SHOPIFY_IMPORT_START+"'");
-      for (const number of SHOPIFY_EXPLICIT_ORDER_NUMBERS) await importSearch('name:#'+number);
+      try {
+        await importSearch("created_at:>='"+SHOPIFY_IMPORT_START+"'");
+        for (const number of SHOPIFY_EXPLICIT_ORDER_NUMBERS) await importSearch('name:#'+number);
+      } catch (error) {
+        console.warn('Shopify 自动导入失败',error.message);
+      }
       const ids = [...unchecked];
       for (let offset = 0; offset < ids.length; offset += 50) {
         try {
@@ -729,6 +739,22 @@ function startShopifySync(store, env = process.env) {
           for (const order of nodes) archived += store.archiveFullyRefundedShopifyOrder(order);
         } catch (error) {
           console.warn('Shopify 历史订单退款状态读取失败', error.message);
+        }
+      }
+      const legacyNumbers = store.shopifyLegacyNumbersToCheckForRefunds();
+      if (legacyNumbers.size) {
+        try {
+          let after = null;
+          do {
+            const {orders} = await query(legacyRefundQuery,{query:'financial_status:refunded',after});
+            for (const order of orders.nodes) {
+              const number = String(order.name||'').trim().replace(/^#\s*/, '');
+              if (legacyNumbers.has(number)) archived += store.archiveFullyRefundedShopifyOrder(order,{matchLegacy:true});
+            }
+            after=orders.pageInfo.hasNextPage?orders.pageInfo.endCursor:null;
+          } while (after);
+        } catch (error) {
+          console.warn('Shopify 未关联旧订单退款状态读取失败',error.message);
         }
       }
       if(changed) console.log('Shopify 自北京时间 2026-11-21 00:00 起、以及指定的 9050，系统中尚未建档的订单已写入待业务员认领下单：'+changed+' 单');

@@ -33,14 +33,11 @@ test('customer visibility is scoped to ownership while conflict checks cover eve
   assert.equal(other.legacy.country,'美国');
   assert.throws(()=>ask('Ella','save',{id:other.id}),{status:404});
   assert.throws(()=>ask('Sherry','save',{name:'New',source:'AI',email:' SECOND@example.com '}),{
-    status:409,message:'该邮箱已由 Demi 登记，请联系对应负责人核对。'
+    status:409,message:'该邮箱已由 Demi（录入于 2025-02-03） 登记，请联系对应负责人核对。'
   });
   assert.throws(()=>ask('Sherry','save',{name:'New',source:'website',email:'new@example.com'}),{status:400});
   const fields={name:'Other Client',source:'询盘',email:'new@example.com',created_at:'2000-01-01'};
   const {id}=ask('Sherry','save',fields);
-  assert.throws(()=>ask('Demi','save',{...fields,name:'Different customer name'}),{
-    status:409,message:'该邮箱已由 Sherry 登记，请联系对应负责人核对。'
-  });
   const saved=ask('Sherry','list',{query:'new@example.com'}).customers[0];
   assert.equal(saved.id,id);
   assert.equal(saved.owner,'Sherry');
@@ -48,6 +45,10 @@ test('customer visibility is scoped to ownership while conflict checks cover eve
   assert.equal(saved.legacy.country,undefined);
   assert.match(saved.created_at,/^\d{4}-\d{2}-\d{2}T/);
   assert.notEqual(saved.created_at.slice(0,10),'2000-01-01');
+  store.db.prepare('UPDATE customer_directory SET created_at=? WHERE id=?').run('2026-12-03T19:20:00Z',id);
+  assert.throws(()=>ask('Demi','save',{...fields,name:'Different customer name'}),{
+    status:409,message:'该邮箱已由 Sherry（录入于 2026-12-04 03:20） 登记，请联系对应负责人核对。'
+  });
   const contact=ask('Sherry','save',{...fields,name:'With contact',email:'contact@example.com',phone:' +65 6123 4567 ',country:' 新加坡 '});
   assert.deepEqual(ask('Sherry','list',{query:'+65 6123'}).customers[0].legacy,{phone:'+65 6123 4567',country:'新加坡'});
   assert.equal(ask('Demi','list',{query:'+65 6123'}).total,0);
@@ -64,8 +65,9 @@ test('customer visibility is scoped to ownership while conflict checks cover eve
   assert.equal(ask('Sherry','list',{query:'restored@example.com'}).customers[0].created_at,'2025-01-02');
 
   ask('boss','import',{customers:[{owner:'Ella',name:'Existing customer',created_at:'2025-02-03',emails:['second@example.com']}]});
+  store.db.prepare('UPDATE customer_directory SET created_at=? WHERE name=?').run('','Existing customer');
   assert.throws(()=>ask('Sherry','save',{...contactFields,email:'second@example.com'}),{
-    status:409,message:'该邮箱已由 Demi、Ella 登记，请联系对应负责人核对。'
+    status:409,message:'该邮箱已由 Demi（录入于 2025-02-03）、Ella（录入日期未记录） 登记，请联系对应负责人核对。'
   });
   assert.equal(ask('Sherry','list',{query:'second@example.com'}).total,0);
 
@@ -121,9 +123,10 @@ test('salespersons can save multiple customer emails with atomic company-wide ch
   const save=(user,fields)=>store.customerDirectory(user,{action:'save',name:'Customer',source:'询盘',...fields});
   const search=(user,query)=>store.customerDirectory(user,{action:'list',query}).customers;
   const a='one@example.com', b='two@example.com', c='three@example.com', taken='registered@example.com';
-  save(demi,{email:taken});
+  const registered=save(demi,{email:taken});
+  store.db.prepare('UPDATE customer_directory SET created_at=? WHERE id=?').run('2025-04-06',registered.id);
   assert.throws(()=>save(sherry,{emails:[a,taken]}),{
-    status:409,message:'邮箱 registered@example.com 已由 Demi 登记，请联系对应负责人核对。'
+    status:409,message:'邮箱 registered@example.com 已由 Demi（录入于 2025-04-06） 登记，请联系对应负责人核对。'
   });
   assert.equal(search(sherry,a).length,0);
   assert.throws(()=>save(sherry,{emails:[]}),{status:400});

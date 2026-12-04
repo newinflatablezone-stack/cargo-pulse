@@ -122,6 +122,12 @@ const CUSTOMER_SOURCES = new Set(['询盘','下单未付','电话','AI','其他'
 const CUSTOMER_EMAIL = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
 const CUSTOMER_EMAIL_LIMIT = 25;
 const customerNameKey = value => value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+const customerEntryTime = new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Singapore',dateStyle:'short',timeStyle:'short'});
+function customerEntryLabel(value) {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return '录入于 '+value;
+  const timestamp=Date.parse(value);
+  return Number.isFinite(timestamp)?'录入于 '+customerEntryTime.format(timestamp):'录入日期未记录';
+}
 const orderNumberKey = value => String(value || '').trim().replace(/^#\s*/, '').toLowerCase();
 // Beijing time 2026-11-21 00:00. General sync stays on this instant.
 // #9050 was created at 2026-11-20T15:55:03Z, five minutes earlier, and is the
@@ -1248,20 +1254,23 @@ export class TencentDataStore {
         const nameKey = customerNameKey(name);
         const existingEmails = current ? this.db.prepare('SELECT email FROM customer_directory_emails WHERE customer_id=? ORDER BY email').all(id).map(row=>row.email) : [];
         const findConflicts = this.db.prepare(`
-            SELECT DISTINCT c.owner FROM customer_directory_emails e
+            SELECT c.owner,c.created_at FROM customer_directory_emails e
             JOIN customer_directory c ON c.id=e.customer_id
-            WHERE e.email=? AND c.id<>? ORDER BY c.owner
+            WHERE e.email=? AND c.id<>? ORDER BY c.owner,c.created_at,c.id
         `);
         for (const email of emails.filter(email=>!existingEmails.includes(email))) {
           const conflicts = findConflicts.all(email,id);
           if (conflicts.length) {
-            const names = new Set(conflicts.map(({owner:email})=>{
-              if (ownerNames[email]) return ownerNames[email];
-              const profile = this.all('profiles').find(row=>String(row.email||'').toLowerCase()===email);
-              return this.issueDisplayName(profile?.id,email);
-            }));
+            const registrations = conflicts.map(({owner:registeredOwner,created_at})=>{
+              let name=ownerNames[registeredOwner];
+              if (!name) {
+                const profile=this.all('profiles').find(row=>String(row.email||'').toLowerCase()===registeredOwner);
+                name=this.issueDisplayName(profile?.id,registeredOwner);
+              }
+              return name+'（'+customerEntryLabel(created_at)+'）';
+            });
             const address=multiple&&emails.length>1?'邮箱 '+email+' ':'该邮箱';
-            fail(address+'已由 '+[...names].join('、')+' 登记，请联系对应负责人核对。',409);
+            fail(address+'已由 '+registrations.join('、')+' 登记，请联系对应负责人核对。',409);
           }
         }
         let product, notes;

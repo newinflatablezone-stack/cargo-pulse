@@ -5,6 +5,8 @@ const otherSourceDetail=legacy=>legacy.sourceDetail||(!sources.includes(legacy.o
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const calendarDate=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Singapore',year:'numeric',month:'2-digit',day:'2-digit'});
 const customerDate=value=>value.includes('T')?calendarDate.format(new Date(value)):value;
+const emailRow=(value='',editable=true)=>'<div class="customer-email-row"><input name="email" type="email" required maxlength="254" value="'+escape(value)+'">'+
+  (editable?'<button type="button" class="customer-email-button" data-remove-email>移除</button>':'')+'</div>';
 
 export async function mountCustomerDirectory(page,{api,onClose}) {
   page.innerHTML='<section class="customer-directory"><div class="customer-heading"><div><button type="button" class="customer-back">← 订单中心</button><h1>客户管理</h1></div><button type="button" class="primary customer-add" disabled>新增客户</button></div><form class="customer-search"><input name="query" aria-label="搜索客户" placeholder="搜索名称、邮箱、电话或产品" maxlength="200"><select name="owner" aria-label="负责人" hidden></select><button type="submit">搜索</button></form><p class="customer-message" role="status"></p><div class="customer-results"></div><div class="customer-pagination"></div><dialog class="customer-dialog" aria-labelledby="customer-dialog-title"></dialog></section>';
@@ -61,10 +63,11 @@ export async function mountCustomerDirectory(page,{api,onClose}) {
       '</div><button type="button" class="customer-form-close" data-close aria-label="关闭">×</button></div>'+
       '<div class="customer-form-body"><fieldset'+disabled+'><legend>客户信息</legend><div class="customer-form-grid">'+
       '<label>客户名称 <span aria-hidden="true">*</span><input name="name" required maxlength="1000" value="'+escape(customer?.name)+'" autofocus></label>'+
-      '<label>邮箱 <span aria-hidden="true">*</span><input name="email" type="email" required maxlength="254" value="'+escape(emails[0])+'"></label>'+
-      '<label class="customer-form-wide">客户来源 <span aria-hidden="true">*</span><select name="source" required><option value="">请选择</option>'+sources.map(source=>'<option'+(customer?.source===source?' selected':'')+'>'+source+'</option>').join('')+'</select></label>'+
+      '<label>客户来源 <span aria-hidden="true">*</span><select name="source" required><option value="">请选择</option>'+sources.map(source=>'<option'+(customer?.source===source?' selected':'')+'>'+source+'</option>').join('')+'</select></label>'+
       '<label class="customer-form-wide"'+(showSourceDetail?'':' hidden')+'>具体来源 <span aria-hidden="true">*</span><input name="source_detail" maxlength="2000" placeholder="例如老客户推荐、展会或社交媒体" value="'+escape(sourceDetail)+'"'+(showSourceDetail?' required':' disabled')+'></label>'+
-      (emails.length>1?'<p class="customer-form-wide">其他邮箱 '+escape(emails.slice(1).join('，'))+'</p>':'')+
+      '<div class="customer-form-wide customer-email-group" role="group" aria-labelledby="customer-email-label"><div id="customer-email-label">邮箱 <span aria-hidden="true">*</span></div><div data-email-rows>'+
+      (emails.length?emails:['']).map(email=>emailRow(email,editable)).join('')+'</div>'+
+      (editable?'<button type="button" class="customer-email-button" data-add-email>＋ 添加邮箱</button>':'')+'</div>'+
       '</div></fieldset><fieldset'+disabled+'><legend>选填信息</legend><div class="customer-form-grid">'+
       '<label>电话<input name="phone" type="tel" maxlength="2000" value="'+escape(legacy.phone)+'"></label>'+
       '<label>国家／地区<input name="country" maxlength="2000" value="'+escape(legacy.country)+'"></label>'+
@@ -74,6 +77,37 @@ export async function mountCustomerDirectory(page,{api,onClose}) {
       '<button type="button" class="customer-form-cancel" data-close>'+(editable?'取消':'关闭')+'</button>'+
       (editable?'<button type="submit" class="primary">保存客户</button>':'')+'</div></form>';
     const form=dialog.querySelector('form');
+    const emailRows=form.querySelector('[data-email-rows]');
+    const addEmail=form.querySelector('[data-add-email]');
+    function updateEmailRows(){
+      const rows=[...emailRows.children];
+      if(addEmail)addEmail.disabled=rows.length>=25;
+      rows.forEach((row,index)=>{
+        row.querySelector('input').setAttribute('aria-label','邮箱 '+(index+1));
+        const remove=row.querySelector('[data-remove-email]');
+        if(remove){
+          remove.hidden=rows.length===1;
+          remove.setAttribute('aria-label','移除邮箱 '+(index+1));
+        }
+      });
+    }
+    if(addEmail){
+      addEmail.onclick=()=>{
+        emailRows.insertAdjacentHTML('beforeend',emailRow());
+        updateEmailRows();
+        emailRows.lastElementChild.querySelector('input').focus();
+      };
+      emailRows.onclick=event=>{
+        const remove=event.target.closest('[data-remove-email]');
+        if(!remove||emailRows.children.length===1)return;
+        const row=remove.closest('.customer-email-row');
+        const next=row.nextElementSibling||row.previousElementSibling;
+        row.remove();
+        updateEmailRows();
+        next.querySelector('input').focus();
+      };
+    }
+    updateEmailRows();
     if(editable)form.elements.source.onchange=()=>{
       const field=form.elements.source_detail;
       const other=form.elements.source.value==='其他';
@@ -107,7 +141,9 @@ export async function mountCustomerDirectory(page,{api,onClose}) {
       if(saveButton.disabled)return;
       setPending(true);
       error.textContent='';
-      const fields={...Object.fromEntries(new FormData(form)),id:customer?.id||''};
+      const data=new FormData(form);
+      const fields={...Object.fromEntries(data),id:customer?.id||'',emails:data.getAll('email')};
+      delete fields.email;
       try{
         const response=await request('save',fields);
         if(!response.id)throw Error('客户保存失败。');

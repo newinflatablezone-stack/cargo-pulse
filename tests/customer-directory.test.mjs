@@ -112,3 +112,35 @@ test('customer visibility is scoped to ownership while conflict checks cover eve
   assert.throws(()=>ask('Sherry','save',{...fields,email:'second@example.com'}),{status:409});
   assert.ok(ask('Sherry','save',{...fields,email:'main@example.com'}).id);
 });
+
+test('salespersons can save multiple customer emails with atomic company-wide checks', t => {
+  const store=new TencentDataStore(':memory:');
+  t.after(()=>store.db.close());
+  const sherry=store.upsertAccount({email:'sherry@inflatable-zone.com',role:'business'}).id;
+  const demi=store.upsertAccount({email:'demi@inflatable-zone.com',role:'business'}).id;
+  const save=(user,fields)=>store.customerDirectory(user,{action:'save',name:'Customer',source:'询盘',...fields});
+  const search=(user,query)=>store.customerDirectory(user,{action:'list',query}).customers;
+  const a='one@example.com', b='two@example.com', c='three@example.com', taken='registered@example.com';
+  save(demi,{email:taken});
+  assert.throws(()=>save(sherry,{emails:[a,taken]}),{
+    status:409,message:'邮箱 registered@example.com 已由 Demi 登记，请联系对应负责人核对。'
+  });
+  assert.equal(search(sherry,a).length,0);
+  assert.throws(()=>save(sherry,{emails:[]}),{status:400});
+  assert.throws(()=>save(sherry,{emails:[a,'bad address']}),{status:400});
+  assert.throws(()=>save(sherry,{emails:[a,' ONE@example.com ']}),{status:400});
+
+  const {id}=save(sherry,{emails:[' ONE@example.com ',b]});
+  assert.equal(search(sherry,b)[0].id,id);
+  assert.deepEqual(new Set(search(sherry,a)[0].email.split('\n')),new Set([a,b]));
+  assert.throws(()=>save(sherry,{id,emails:[a,c,taken]}),{status:409});
+  assert.equal(search(sherry,b)[0].id,id);
+  assert.equal(search(sherry,c).length,0);
+  save(sherry,{id,emails:[a,c]});
+  assert.equal(search(sherry,c)[0].id,id);
+  assert.equal(search(sherry,b).length,0);
+  assert.ok(save(demi,{emails:[b]}).id);
+  assert.throws(()=>save(demi,{id,emails:[a,c]}),{status:404});
+  save(sherry,{id,email:a});
+  assert.equal(search(sherry,c)[0].id,id);
+});

@@ -120,6 +120,7 @@ function correctedFactoryRecord(table, row) {
 const CUSTOMER_OWNERS = {Ella:'sales@inflatable-zone.com', Sherry:'sherry@inflatable-zone.com', Demi:'demi@inflatable-zone.com', Rayna:'rayna@inflatable-zone.com'};
 const CUSTOMER_SOURCES = new Set(['询盘','下单未付','电话','AI','其他']);
 const CUSTOMER_EMAIL = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
+const CUSTOMER_EMAIL_LIMIT = 25;
 const customerNameKey = value => value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 const orderNumberKey = value => String(value || '').trim().replace(/^#\s*/, '').toLowerCase();
 // Beijing time 2026-11-21 00:00. General sync stays on this instant.
@@ -1213,7 +1214,7 @@ export class TencentDataStore {
           const name = text(item,'name',1000);
           const legacy = Object.fromEntries(['code','alias','phone','country','region','originalSource','category','type'].map(key=>[key,text(item,key,2000)]));
           const date = text(item,'created_at',40);
-          if (!ownerEmail || !name || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Array.isArray(item.emails) || item.emails.length > 25 || item.emails.some(email=>typeof email!=='string'||email.length>254||!CUSTOMER_EMAIL.test(email))) fail('客户导入资料不完整');
+          if (!ownerEmail || !name || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Array.isArray(item.emails) || item.emails.length > CUSTOMER_EMAIL_LIMIT || item.emails.some(email=>typeof email!=='string'||email.length>254||!CUSTOMER_EMAIL.test(email))) fail('客户导入资料不完整');
           const emails = [...new Set(item.emails.map(email=>email.toLowerCase()))];
           const product = text(item,'product',2000);
           const id = 'legacy-'+createHash('sha256').update(JSON.stringify([ownerEmail,name,date,legacy,product,emails])).digest('hex');
@@ -1236,23 +1237,31 @@ export class TencentDataStore {
         const id = text(input,'id',100);
         const current = id ? this.db.prepare('SELECT * FROM customer_directory WHERE id=?').get(id) : null;
         if (id && (!current || (!supervisor && current.owner!==owner))) fail('客户不存在或无编辑权限',404);
-        const name = text(input,'name',1000), email = text(input,'email',254).toLowerCase(), source = text(input,'source',30);
-        if (!name || !CUSTOMER_EMAIL.test(email) || !CUSTOMER_SOURCES.has(source)) fail('请填写客户名称、有效邮箱和客户来源');
+        const name = text(input,'name',1000), source = text(input,'source',30);
+        const multiple = Object.hasOwn(input,'emails');
+        const submitted = multiple?input.emails:[input.email];
+        if (!Array.isArray(submitted) || submitted.length>CUSTOMER_EMAIL_LIMIT) fail('每位客户最多可填写 '+CUSTOMER_EMAIL_LIMIT+' 个邮箱');
+        const emails=submitted.map(value=>typeof value==='string'?value.trim().toLowerCase():'');
+        if (!name || !CUSTOMER_SOURCES.has(source)) fail('请填写客户名称、有效邮箱和客户来源');
+        if (!emails.length || emails.some(email=>email.length>254||!CUSTOMER_EMAIL.test(email))) fail('请填写至少一个有效邮箱，并检查每个邮箱的格式');
+        if (new Set(emails).size!==emails.length) fail('同一个客户的邮箱不能重复');
         const nameKey = customerNameKey(name);
         const existingEmails = current ? this.db.prepare('SELECT email FROM customer_directory_emails WHERE customer_id=? ORDER BY email').all(id).map(row=>row.email) : [];
-        if (!existingEmails.includes(email)) {
-          const conflicts = this.db.prepare(`
+        const findConflicts = this.db.prepare(`
             SELECT DISTINCT c.owner FROM customer_directory_emails e
             JOIN customer_directory c ON c.id=e.customer_id
             WHERE e.email=? AND c.id<>? ORDER BY c.owner
-          `).all(email,id);
+        `);
+        for (const email of emails.filter(email=>!existingEmails.includes(email))) {
+          const conflicts = findConflicts.all(email,id);
           if (conflicts.length) {
             const names = new Set(conflicts.map(({owner:email})=>{
               if (ownerNames[email]) return ownerNames[email];
               const profile = this.all('profiles').find(row=>String(row.email||'').toLowerCase()===email);
               return this.issueDisplayName(profile?.id,email);
             }));
-            fail('该邮箱已由 '+[...names].join('、')+' 登记，请联系对应负责人核对。',409);
+            const address=multiple&&emails.length>1?'邮箱 '+email+' ':'该邮箱';
+            fail(address+'已由 '+[...names].join('、')+' 登记，请联系对应负责人核对。',409);
           }
         }
         let product, notes;
@@ -1280,11 +1289,14 @@ export class TencentDataStore {
         const savedId = id || randomUUID();
         if (current) {
           this.db.prepare('UPDATE customer_directory SET name=?,name_key=?,source=?,product=?,notes=?,legacy=? WHERE id=?').run(name,nameKey,source,product,notes,json(contact),id);
-          if (existingEmails[0] && !existingEmails.includes(email)) this.db.prepare('DELETE FROM customer_directory_emails WHERE customer_id=? AND email=?').run(id,existingEmails[0]);
+          const removed=multiple?existingEmails.filter(email=>!emails.includes(email)):[];
+          if (!multiple && existingEmails.length && !existingEmails.includes(emails[0])) removed.push(existingEmails[0]);
+          const removeEmail=this.db.prepare('DELETE FROM customer_directory_emails WHERE customer_id=? AND email=?');
+          for(const email of removed)removeEmail.run(id,email);
         } else {
           put.run(savedId,owner,name,nameKey,source,now(),product,notes,json(contact));
         }
-        putEmail.run(email,savedId);
+        for(const email of emails)putEmail.run(email,savedId);
         result = { id:savedId };
       } else fail('不支持的客户操作');
       this.db.exec('COMMIT');

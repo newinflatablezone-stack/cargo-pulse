@@ -1,9 +1,16 @@
 import { productRowsHtml } from './order-products.js';
+import { addDecimal } from './weekly-report.js';
 import './finance-orders.css';
 
 const escape=value=>String(value??'').replace(/[&<>"']/g,char=>({
   '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
 }[char]));
+
+function totalCost(productCost, blowerCost) {
+  const values=[productCost,blowerCost].map(value=>String(value??'').trim()).filter(Boolean);
+  if(!values.length||values.some(value=>!/^\d+(?:\.\d+)?$/.test(value)))return '—';
+  return addDecimal(values);
+}
 
 export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProductImages}) {
   root.innerHTML=`<header class="finance-header"><strong>财务订单</strong><button type="button" data-finance-exit>${escape(exitLabel)}</button></header>
@@ -37,11 +44,16 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
         <td><form class="finance-cost">
           ${costLabel('product_cost','产品成本',order.costs.product_cost)}
           ${costLabel('blower_cost','气泵／风机',order.costs.blower_cost)}
-          <button type="submit" class="primary">保存</button><p role="status"></p>
+          <button type="submit" class="primary">保存</button>
+          <div class="finance-cost-total"><span>总成本</span><output aria-label="总成本">${totalCost(order.costs.product_cost,order.costs.blower_cost)}</output></div>
+          <p role="status"></p>
         </form></td></tr>`).join('')}</tbody></table>`:'<p>没有符合条件的订单。</p>';
       list.querySelectorAll('[data-finance-order]').forEach(row=>{
         const order=result.orders[Number(row.dataset.financeOrder)];
         const details=row.querySelector('details'), form=row.querySelector('form'), button=form.querySelector('button'), message=form.querySelector('p');
+        const output=form.querySelector('output');
+        const refreshTotal=()=>{output.value=totalCost(form.elements.product_cost.value,form.elements.blower_cost.value)};
+        form.addEventListener('input',refreshTotal);
         details.ontoggle=()=>{
           if(!details.open||details.querySelector('.order-product-list'))return;
           details.insertAdjacentHTML('beforeend',productRowsHtml(order));
@@ -58,6 +70,7 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
             for(const name of ['product_cost','blower_cost']){
               if(form.elements[name].value===fields[name])form.elements[name].value=saved[name]??'';
             }
+            refreshTotal();
             message.className='';
             message.textContent='已保存';
           }catch(error){

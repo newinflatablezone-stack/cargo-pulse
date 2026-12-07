@@ -992,32 +992,43 @@ export class TencentDataStore {
     });
     if (input.action==='list') {
       const query=typeof input.query==='string'?input.query.trim().toLowerCase().slice(0,120):'';
-      const matches=orders.filter(order=>!query||[order.order_no,order.product_name,...(Array.isArray(order.products)?order.products.map(product=>product?.product_name):[])]
-        .some(value=>String(value||'').toLowerCase().includes(query)));
+      const supplier=typeof input.supplier==='string'?input.supplier.trim():'';
+      const suppliersByOrder = new Map(orders.map(order => [order.id, new Set()]));
+      const supplierOptions = new Set();
+      for (const row of this.all('order_factories')) {
+        if (typeof row.factory_name === 'string' && row.factory_name.trim()) {
+          suppliersByOrder.get(row.order_id)?.add(row.factory_name.trim());
+        }
+      }
+      for (const order of orders) {
+        const assigned = suppliersByOrder.get(order.id);
+        if (!assigned.size && Array.isArray(order.products)) {
+          for (const product of order.products) {
+            if (typeof product?.factory_name === 'string' && product.factory_name.trim()) assigned.add(product.factory_name.trim());
+          }
+        }
+        if (!assigned.size) {
+          for (const name of String(order.factory_name || '').split('、').map(name => name.trim()).filter(Boolean)) assigned.add(name);
+        }
+        for (const name of assigned) supplierOptions.add(name);
+      }
+      const matches=orders.filter(order=>(!supplier||suppliersByOrder.get(order.id).has(supplier)) &&
+        (!query||[order.order_no,order.product_name,...(Array.isArray(order.products)?order.products.map(product=>product?.product_name):[])]
+          .some(value=>String(value||'').toLowerCase().includes(query))));
       matches.sort((a,b)=>String(b.order_date||'').localeCompare(String(a.order_date||''))||
         String(b.created_at||'').localeCompare(String(a.created_at||''))||a.id.localeCompare(b.id));
       const total=matches.length, size=30;
       const page=Math.max(1,Math.min(Math.ceil(total/size),Number.isSafeInteger(input.page)?input.page:1));
       const readCosts=this.db.prepare('SELECT product_cost,blower_cost FROM finance_order_costs WHERE order_id=?');
       const pageOrders = matches.slice((page-1)*size,page*size);
-      const suppliersByOrder = new Map(pageOrders.map(order => [order.id, []]));
-      for (const row of this.all('order_factories')) {
-        if (typeof row.factory_name === 'string' && row.factory_name.trim()) {
-          suppliersByOrder.get(row.order_id)?.push(row.factory_name.trim());
-        }
-      }
-      return {total,page,orders:pageOrders.map(order=>{
+      return {total,page,supplier_options:[...supplierOptions].sort((a,b)=>a.localeCompare(b,'zh-CN')),orders:pageOrders.map(order=>{
         const paths=this.financeProductImages(order);
         const items = Array.isArray(order.products) ? order.products.filter(Boolean) : [];
         const products = items.length ? items : [{ ...order, image_urls:order.shopify_image_urls, image_paths:paths }];
-        const assigned = items.map(product => String(product.factory_name || '').trim()).filter(Boolean);
-        const recorded = suppliersByOrder.get(order.id);
-        const suppliers = recorded.length ? recorded : assigned.length ? assigned :
-          String(order.factory_name || '').split('、').map(name => name.trim()).filter(Boolean);
         return {
           id:order.id,order_no:order.order_no,
           order_date: /^\d{4}-\d{2}-\d{2}(?:$|T)/.test(order.order_date || '') ? order.order_date.slice(0, 10) : null,
-          suppliers:[...new Set(suppliers)],
+          suppliers:[...suppliersByOrder.get(order.id)],
           ...financeBlowerCount(products),
           products:products.map(product=>({...fields(product),image_paths:paths.filter(path=>Array.isArray(product.image_paths)&&product.image_paths.includes(path))})),
           costs:readCosts.get(order.id)||{product_cost:null,blower_cost:null}

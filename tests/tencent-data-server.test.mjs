@@ -64,7 +64,7 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
     store.put('order_images',{order_id:'finance-order',object_path:'finance-order/'+name});
   }
   store.put('orders',{id:'finance-draft',order_no:'FIN-DRAFT',current_step:'salesperson_draft'});
-  store.put('orders',{id:'finance-deleted',order_no:'FIN-DELETED',deleted_at:'2026-01-01'});
+  store.put('orders',{id:'finance-deleted',order_no:'FIN-DELETED',factory_name:'已删除供应商',deleted_at:'2026-01-01'});
   store.db.close();
   const child = spawn(process.execPath, [resolve('server/tencent-data-server.mjs')], {
     env: {
@@ -163,7 +163,7 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
     for(const path of ['/rest/v1/orders','/rest/v1/order_images','/rest/v1/internal_resource_tables','/rest/v1/profiles']){
       assert.equal((await fetch(baseUrl+path,{headers:financeHeaders})).status,403,path);
     }
-    const financeList=async query=>(await post('finance_orders',financeHeaders,{action:'list',query})).json();
+    const financeList=async (query,supplier)=>(await post('finance_orders',financeHeaders,{action:'list',query,supplier})).json();
     const expectedProduct={product_name:'滑梯',size:'4m',quantity:2,requirements:'蓝色',blower:'包风机',factory_name:'工厂一',
       image_urls:[],image_paths:['finance-order/product-image-selected.png']};
     assert.deepEqual((await financeList('FIN-')).orders,[{id:'finance-order',order_no:'FIN-1',order_date:'2026-12-01',
@@ -178,6 +178,12 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
     assert.deepEqual(legacy.suppliers,['工厂一','工厂二']);
     assert.equal(legacy.blower_count,0);
     assert.equal(legacy.blower_count_incomplete,false);
+    const supplierFilter=await financeList('','工厂二');
+    assert.equal(supplierFilter.total,2);
+    assert.deepEqual(new Set(supplierFilter.orders.map(order=>order.order_no)),new Set(['MULTI-1','LEGACY-1']));
+    assert.deepEqual(new Set(supplierFilter.supplier_options),new Set(['Factory A','工厂一','工厂二']));
+    assert.deepEqual((await financeList('滑道','工厂二')).orders.map(order=>order.order_no),['MULTI-1']);
+    assert.equal((await financeList('滑梯','工厂二')).total,0);
     assert.equal((await financeList('TRACK-')).orders.length,2);
     const financeSave=(product_cost,blower_cost)=>post('finance_orders',financeHeaders,{
       action:'save',id:'finance-order',product_cost,blower_cost

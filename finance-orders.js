@@ -26,7 +26,11 @@ function orderFacts(order) {
 export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProductImages}) {
   root.innerHTML=`<header class="finance-header"><strong>财务订单</strong><button type="button" data-finance-exit>${escape(exitLabel)}</button></header>
   <main class="finance-page" data-finance-page>
-    <form class="finance-search"><input name="query" type="search" aria-label="搜索订单" placeholder="搜索订单号或产品名称" maxlength="120"><button type="submit">搜索</button></form>
+    <form class="finance-search">
+      <input name="query" type="search" aria-label="搜索订单" placeholder="搜索订单号或产品名称" maxlength="120">
+      <button type="submit">搜索</button>
+      <label class="finance-supplier-filter">供应商<select name="supplier" disabled><option value="">全部供应商</option></select></label>
+    </form>
     <div class="finance-list-info"><p class="finance-status" role="status"></p><small>风机数量按「包风机」的产品数量计算。</small></div>
     <div class="finance-table-scroll"></div>
     <nav class="finance-pages" aria-label="财务订单分页"></nav>
@@ -34,9 +38,10 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
   root.querySelector('[data-finance-exit]').onclick=onExit;
   const page=root.querySelector('[data-finance-page]');
   const search=page.querySelector('.finance-search'), status=page.querySelector('.finance-status');
+  const supplierSelect=search.elements.supplier;
   const list=page.querySelector('.finance-table-scroll'), pagination=page.querySelector('.finance-pages');
   const request=(action,fields)=>api('/rest/v1/rpc/finance_orders',{method:'POST',body:JSON.stringify({action,...fields})});
-  let revision=0, query='';
+  let revision=0, query='', supplier='';
 
   function costLabel(name,label,value) {
     return `<label>${label}<input name="${name}" inputmode="decimal" value="${escape(value)}" maxlength="16" autocomplete="off"></label>`;
@@ -46,8 +51,14 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
     const current=++revision;
     status.textContent='正在读取订单…';
     try {
-      const result=await request('list',{page:pageNumber,query});
+      const result=await request('list',{page:pageNumber,query,supplier});
       if(!page.isConnected||current!==revision)return;
+      const suppliers = new Set(result.supplier_options || []);
+      if(supplier)suppliers.add(supplier);
+      supplierSelect.innerHTML='<option value="">全部供应商</option>'+
+        [...suppliers].map(name=>`<option value="${escape(name)}">${escape(name)}</option>`).join('');
+      supplierSelect.value=supplier;
+      supplierSelect.disabled=false;
       status.textContent=`共 ${result.total} 个订单`;
       list.innerHTML=result.orders.length?`<table><thead><tr><th>订单号</th><th>下单信息</th><th>订单内容</th><th>产品成本</th></tr></thead><tbody>
       ${result.orders.map((order,index)=>`<tr data-finance-order="${index}">
@@ -101,6 +112,12 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
     }catch(error){if(page.isConnected&&current===revision)status.textContent=error.message||'订单读取失败'}
   }
 
-  search.onsubmit=event=>{event.preventDefault();query=search.elements.query.value.trim();void load(1)};
+  function applyFilters(){
+    query=search.elements.query.value.trim();
+    supplier=supplierSelect.value;
+    void load(1);
+  }
+  search.onsubmit=event=>{event.preventDefault();applyFilters()};
+  supplierSelect.onchange=applyFilters;
   void load(1);
 }

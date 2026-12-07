@@ -2,7 +2,10 @@
 .finance-header strong{font-size:1.2rem}
 .finance-page{max-width:1240px;margin:auto;padding:clamp(14px,3vw,28px)}
 .finance-search,.finance-pages{display:flex;align-items:center;gap:10px}
-.finance-search input{width:min(100%,360px);min-width:0}
+.finance-search{flex-wrap:wrap}
+.finance-search input{width:min(100% - 75px,360px);min-width:0}
+.finance-supplier-filter{display:inline-flex;align-items:center;gap:7px;max-width:100%;color:#355a4c;font-size:.9rem;white-space:nowrap}
+.finance-supplier-filter select{width:clamp(115px,20vw,190px);min-width:0}
 .finance-header button,.finance-search button,.finance-pages button{white-space:nowrap;border:1px solid #cddfd5;border-radius:8px;padding:8px 13px;background:#fff;color:#174438}
 .finance-list-info{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 14px;margin:14px 0;color:#516960}
 .finance-status{margin:0}

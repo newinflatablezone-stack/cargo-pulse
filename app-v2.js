@@ -595,10 +595,10 @@ function equipmentSummary(entries=[]){
  return entries.map(({type,quantity,watts})=>[type,quantity&&`${quantity} 台`,watts&&`${watts} W`].filter(Boolean).join(' ')).filter(Boolean).join('、');
 }
 
-function equipmentSpecFields(type,spec={}){
+function equipmentSpecFields(spec={}){
  return `<div class="order-equipment-spec">
    <label>数量<input name="quantity" type="number" min="1" max="1000000" step="1" value="${esc(spec.quantity??'')}"></label>
-   ${type==='气泵'?'':`<label>功率（W）<input name="watts" type="number" min="1" max="1000000" step="1" value="${esc(spec.watts??'')}"></label>`}
+   <label>功率（W）<input name="watts" type="number" min="1" max="1000000" step="1" value="${esc(spec.watts??'')}"></label>
    <button type="button" class="secondary" data-remove-spec aria-label="删除这组">×</button>
  </div>`;
 }
@@ -619,7 +619,7 @@ async function openOrderEquipment(button,order){
   status.textContent='';
   fields.innerHTML=editable.map(row=>`<section class="order-equipment-line" data-equipment-line>
      <strong>${esc(row.product_name||'产品')}${row.type?' · '+esc(row.type):''}</strong>
-     <div data-equipment-specs>${(row.specs.length?row.specs:[{}]).map(spec=>equipmentSpecFields(row.type,spec)).join('')}</div>
+     <div data-equipment-specs>${(row.specs.length?row.specs:[{}]).map(equipmentSpecFields).join('')}</div>
      <button type="button" class="secondary" data-add-spec>添加一组</button>
     </section>`).join('');
   if(!editable.length){
@@ -627,11 +627,11 @@ async function openOrderEquipment(button,order){
    return;
   }
   const controls=[...fields.querySelectorAll('[data-equipment-line]')].map((line,index)=>{
-   const {key,type}=editable[index];
+   const {key}=editable[index];
    const specs=line.querySelector('[data-equipment-specs]');
    line.querySelector('[data-add-spec]').onclick=()=>{
     if(specs.childElementCount>=100)return;
-    specs.insertAdjacentHTML('beforeend',equipmentSpecFields(type));
+    specs.insertAdjacentHTML('beforeend',equipmentSpecFields());
     specs.lastElementChild.querySelector('input').focus();
    };
    specs.onclick=event=>event.target.closest('[data-remove-spec]')?.closest('.order-equipment-spec').remove();
@@ -648,7 +648,7 @@ async function openOrderEquipment(button,order){
    try{
     const items=controls.map(({key,specs})=>({key,specs:[...specs.children].map(spec=>({
      quantity:spec.querySelector('[name=quantity]').value,
-     watts:spec.querySelector('[name=watts]')?.value||''
+     watts:spec.querySelector('[name=watts]').value
     }))}));
     const saved=await orderFinancialRequest(order.id,'save_equipment',{version,items});
     if(session?.user?.id!==activeUser)return;

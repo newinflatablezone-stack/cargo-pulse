@@ -1191,11 +1191,11 @@ export class TencentDataStore {
           for (const spec of item.specs) {
             if (!spec || typeof spec !== 'object') fail('请核对产品配件', 400);
             const quantity = parseWeeklyStoredNumber(spec.quantity, true, '配件数量');
-            const watts = parseWeeklyStoredNumber(spec.watts, true, '风机功率');
+            const watts = parseWeeklyStoredNumber(spec.watts, true, '配件功率');
             if (quantity === null && watts === null) continue;
             if (quantity === null || Number(quantity) <= 0 || Number(quantity) > 1000000) fail('配件数量须填有效的正整数', 400);
-            if (watts !== null && (row.type === '气泵' || Number(watts) <= 0 || Number(watts) > 1000000)) {
-              fail('风机功率须填有效的正整数（W）', 400);
+            if (watts !== null && (Number(watts) <= 0 || Number(watts) > 1000000)) {
+              fail('配件功率须填有效的正整数（W）', 400);
             }
             specs.push({ quantity:Number(quantity), watts });
           }

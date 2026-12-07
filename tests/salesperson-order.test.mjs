@@ -139,10 +139,10 @@ test('merchandiser equipment and blower wattage reach finance by product and res
   assert.throws(() => request(finance,'equipment'),{status:403});
   const items = [
     {key:'id:a',specs:[{quantity:'2',watts:'750'},{quantity:'1',watts:'1100'}]},
-    {key:'id:c',specs:[{quantity:'4',watts:''}]},
+    {key:'id:c',specs:[{quantity:'3',watts:'400'},{quantity:'1',watts:'600'}]},
     {key:'id:d',specs:[{quantity:'1',watts:'950'}]}
   ];
-  assert.throws(() => request(follower,'save_equipment',{version,items:[items[0],{...items[1],specs:[{quantity:'4',watts:'750'}]},items[2]]}),{status:400});
+  assert.throws(() => request(follower,'save_equipment',{version,items:[items[0],{...items[1],specs:[{quantity:'4',watts:'0'}]},items[2]]}),{status:400});
   assert.throws(() => request(follower,'save_equipment',{version,items:[{...items[0],specs:[{quantity:'',watts:'750'}]},items[1],items[2]]}),{status:400});
   request(follower,'save_equipment',{version,items});
   assert.throws(() => request(follower,'save_equipment',{version,items}),{status:409});
@@ -151,7 +151,8 @@ test('merchandiser equipment and blower wattage reach finance by product and res
   assert.deepEqual(snapshot.equipment_summary,[
     {type:'风机',quantity:2,watts:'750'},
     {type:'风机',quantity:1,watts:'1100'},
-    {type:'气泵',quantity:4,watts:null},
+    {type:'气泵',quantity:3,watts:'400'},
+    {type:'气泵',quantity:1,watts:'600'},
     {type:'',quantity:1,watts:'950'}
   ]);
   const financeOrder = () => store.financeOrders(finance.id,{action:'list'}).orders[0];
@@ -159,7 +160,8 @@ test('merchandiser equipment and blower wattage reach finance by product and res
   assert.deepEqual(financeOrder().equipment,[
     {product_name:'滑梯',type:'风机',quantity:2,watts:'750'},
     {product_name:'滑梯',type:'风机',quantity:1,watts:'1100'},
-    {product_name:'气垫',type:'气泵',quantity:4,watts:null},
+    {product_name:'气垫',type:'气泵',quantity:3,watts:'400'},
+    {product_name:'气垫',type:'气泵',quantity:1,watts:'600'},
     {product_name:'城堡',type:'',quantity:1,watts:'950'}
   ]);
   const saved = store.all('orders').find(row=>row.id===order.id);

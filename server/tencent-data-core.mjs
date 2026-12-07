@@ -421,6 +421,18 @@ function requiredOrderAmount(value, label) {
   return amount;
 }
 
+function sumFinanceCosts(lines) {
+  const values = lines.flatMap(({costs}) => [costs.product_cost, costs.blower_cost]);
+  if (!values.length || values.some(value => !WEEKLY_NUMBER.test(String(value ?? '')))) return null;
+  const parts = values.map(value => String(value).split('.'));
+  const scale = Math.max(...parts.map(([,fraction]) => fraction?.length || 0));
+  const minorUnits = parts.reduce((total,[whole,fraction='']) => total + BigInt(whole+fraction.padEnd(scale,'0')),0n);
+  const digits = String(minorUnits).padStart(scale+1,'0');
+  if (!scale) return digits;
+  const fraction = digits.slice(-scale).replace(/0+$/,'');
+  return digits.slice(0,-scale)+(fraction?'.'+fraction:'');
+}
+
 export function shopifyOrderMoney(order) {
   const partialRefund = order?.displayFinancialStatus === 'PARTIALLY_REFUNDED';
   const prices = partialRefund ? order.netPaymentSet : order?.currentTotalPriceSet;
@@ -1048,7 +1060,7 @@ export class TencentDataStore {
     const lines = orderProductKeys(order,products).map(({key,fallback})=>({
       key,costs:byKey.get(key) || byKey.get(fallback) || (!byProduct&&products.length===1 ? legacy : empty)
     }));
-    return {legacy,byProduct,lines};
+    return {legacy,byProduct,lines,total_cost:sumFinanceCosts(lines)};
   }
 
   financeOrders(userId, input = {}) {
@@ -1111,6 +1123,7 @@ export class TencentDataStore {
           products:products.map(product=>({...fields(product),image_paths:paths.filter(path=>Array.isArray(product.image_paths)&&product.image_paths.includes(path))})),
           costs:costs.lines.length===1?costs.lines[0].costs:costs.legacy,
           product_cost_rows:costs.lines,
+          total_cost:costs.total_cost,
           uses_product_costs:costs.byProduct
         };
       })};
@@ -1122,24 +1135,25 @@ export class TencentDataStore {
       const product_cost=parseWeeklyStoredNumber(input.product_cost,false,'产品成本');
       const blower_cost=parseWeeklyStoredNumber(input.blower_cost,false,'气泵／风机成本');
       const items=Array.isArray(order.products)?order.products.filter(Boolean):[];
-      const costs=this.financeCostRows(order,items.length?items:[order]);
+      const products=items.length?items:[order];
+      const costs=this.financeCostRows(order,products);
       if (costs.byProduct || costs.lines.length>1) {
         const key=input.product_key ?? (costs.lines.length===1?costs.lines[0].key:null);
         const line=costs.lines.find(line=>line.key===key);
         if (!line) fail('产品明细已更新，请刷新后重试',409);
         if (product_cost===null && blower_cost===null && !present(line.costs.product_cost) && !present(line.costs.blower_cost)) {
-          return {product_cost,blower_cost};
+          return {product_cost,blower_cost,total_cost:costs.total_cost};
         }
         this.db.prepare(`INSERT INTO finance_product_costs(order_id,product_key,product_cost,blower_cost) VALUES (?,?,?,?)
           ON CONFLICT(order_id,product_key) DO UPDATE SET product_cost=excluded.product_cost,blower_cost=excluded.blower_cost`)
           .run(order.id,key,product_cost,blower_cost);
-        return {product_cost,blower_cost};
+        return {product_cost,blower_cost,total_cost:this.financeCostRows(order,products).total_cost};
       }
       if (Object.hasOwn(input,'product_key') && input.product_key!==costs.lines[0].key) fail('产品明细已更新，请刷新后重试',409);
       this.db.prepare(`INSERT INTO finance_order_costs(order_id,product_cost,blower_cost) VALUES (?,?,?)
         ON CONFLICT(order_id) DO UPDATE SET product_cost=excluded.product_cost,blower_cost=excluded.blower_cost`)
         .run(input.id,product_cost,blower_cost);
-      return {product_cost,blower_cost};
+      return {product_cost,blower_cost,total_cost:sumFinanceCosts([{costs:{product_cost,blower_cost}}])};
     }
     fail('不支持的财务操作');
   }
@@ -1152,12 +1166,10 @@ export class TencentDataStore {
     if (!order || !this.canReadOrder(userId, order)) fail('订单不存在', 404);
     if (input.action === 'profit' && this.isSupervisor(userId)) {
       const items = Array.isArray(order.products) ? order.products.filter(Boolean) : [];
-      const costs = this.financeCostRows(order,items.length?items:[order]);
-      const activeCosts = costs.byProduct ? costs.lines.map(line=>line.costs) : [costs.legacy];
-      const amounts = [order.freight_cost, order.order_total_usd, ...activeCosts.flatMap(cost=>[cost.product_cost,cost.blower_cost])];
+      const {total_cost} = this.financeCostRows(order,items.length?items:[order]);
+      const amounts = [total_cost, order.freight_cost, order.order_total_usd];
       if (!amounts.every(present)) return { profit_rate: null };
-      const [freight, total, ...productCosts] = amounts.map(Number);
-      const cost = productCosts.reduce((sum,value)=>sum+value,0);
+      const [cost, freight, total] = amounts.map(Number);
       return { profit_rate: total > 0 ? (cost + freight) / (total * 6.5) * 0.95 : null };
     }
     if (this.isFollower(userId) && !this.isSupervisor(userId)) {

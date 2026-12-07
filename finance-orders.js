@@ -29,11 +29,6 @@ function orderFacts(order) {
   </dl>`;
 }
 
-function productCostsTotal(order) {
-  const amounts=order.product_cost_rows.flatMap(({costs})=>[costs.product_cost,costs.blower_cost]);
-  return amounts.every(value=>value!=null&&value!=='')?addDecimal(amounts):'待填齐';
-}
-
 export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProductImages}) {
   root.innerHTML=`<header class="finance-header"><strong>财务订单</strong><button type="button" data-finance-exit>${escape(exitLabel)}</button></header>
   <main class="finance-page" data-finance-page>
@@ -51,6 +46,7 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
   const supplierSelect=search.elements.supplier;
   const list=page.querySelector('.finance-table-scroll'), pagination=page.querySelector('.finance-pages');
   const request=(action,fields)=>api('/rest/v1/rpc/finance_orders',{method:'POST',body:JSON.stringify({action,...fields})});
+  const pendingOrderSaves=new Map();
   let revision=0, query='', supplier='';
   let imageObserver;
   root.querySelector('[data-finance-exit]').onclick=()=>{
@@ -94,7 +90,7 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
         return `<tr data-finance-order="${index}" data-finance-product="${productIndex}">
         ${productIndex===0?`<th scope="rowgroup" rowspan="${order.products.length}">
           ${escape(order.order_no)}
-          ${multi?`<div class="finance-order-total"><span>分项总成本</span><output data-finance-order-total>${productCostsTotal(order)}</output>
+          ${multi?`<div class="finance-order-total"><span>订单总成本</span><output data-finance-order-total>${escape(order.total_cost??'待填齐')}</output>
             ${legacyTotal==='—'?'':`<small>原整单成本 ${legacyTotal}</small>`}</div>`:''}
         </th><td class="finance-order-meta" rowspan="${order.products.length}">${orderFacts(order)}</td>`:''}
         <td class="finance-products">${productRowHtml(product,productIndex)}</td>
@@ -124,20 +120,26 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
           button.disabled=true;
           message.textContent='';
           const fields=Object.fromEntries(new FormData(form));
+          const prior=pendingOrderSaves.get(order.id) || Promise.resolve();
+          const pending=prior.catch(()=>{}).then(()=>request('save',{id:order.id,product_key:line.key,...fields}));
+          pendingOrderSaves.set(order.id,pending);
           try{
-            const saved=await request('save',{id:order.id,product_key:line.key,...fields});
+            const {total_cost,...saved}=await pending;
             line.costs=saved;
             for(const name of ['product_cost','blower_cost']){
               if(form.elements[name].value===fields[name])form.elements[name].value=saved[name]??'';
             }
             refreshTotal();
-            if(orderTotal)orderTotal.value=productCostsTotal(order);
+            if(orderTotal)orderTotal.value=total_cost??'待填齐';
             message.className='';
             message.textContent='已保存';
           }catch(error){
             message.className='error';
             message.textContent=error.message||'保存失败';
-          }finally{button.disabled=false}
+          }finally{
+            if(pendingOrderSaves.get(order.id)===pending)pendingOrderSaves.delete(order.id);
+            button.disabled=false;
+          }
         };
       });
       const last=Math.max(1,Math.ceil(result.total/30));

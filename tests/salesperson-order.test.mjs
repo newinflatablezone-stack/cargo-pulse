@@ -66,15 +66,16 @@ test('supervisor profit uses complete product costs without adding the old order
   const rate=()=>store.orderFinancials(supervisor.id,{id:order.id,action:'profit'}).profit_rate;
   const [first,second]=read().product_cost_rows;
   assert.equal(first.costs.product_cost,null);
-  assert.equal(rate(),100/650*0.95);
-  save(first.key,'','');
-  assert.equal(rate(),100/650*0.95);
-  save(first.key,'100','0');
   assert.equal(rate(),null);
-  save(second.key,'50','5');
-  assert.equal(rate(),175/650*0.95);
+  save(first.key,'','');
+  assert.equal(rate(),null);
+  assert.equal(save(first.key,'100.10','0').total_cost,null);
+  assert.equal(rate(),null);
+  assert.equal(save(second.key,'50.20','5').total_cost,'155.3');
+  assert.equal(read().total_cost,'155.3');
+  assert.equal(rate(),(155.3+20)/650*0.95);
   store.put('orders',{...order,products:[products[1],products[0]]});
-  assert.deepEqual(read().product_cost_rows.map(row=>row.costs.product_cost),['50','100']);
+  assert.deepEqual(read().product_cost_rows.map(row=>row.costs.product_cost),['50.2','100.1']);
   assert.equal(read().costs.product_cost,'75');
 });
 

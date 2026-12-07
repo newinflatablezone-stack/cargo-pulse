@@ -174,7 +174,7 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
     assert.deepEqual(single,{id:'finance-order',order_no:'FIN-1',order_date:'2026-12-01',
       suppliers:['工厂一'],blower_count:2,blower_count_incomplete:false,
       equipment:[{product_name:'滑梯',type:'风机',quantity:null,watts:null}],products:[expectedProduct],
-      costs:{product_cost:null,blower_cost:null},uses_product_costs:false});
+      costs:{product_cost:null,blower_cost:null},total_cost:null,uses_product_costs:false});
     const multi=(await financeList('MULTI-1')).orders[0];
     assert.equal(multi.order_date,null);
     assert.deepEqual(multi.suppliers,['工厂二','工厂一']);
@@ -207,8 +207,8 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
       action:'save',id:'finance-order',product_cost,blower_cost
     });
     assert.equal((await financeSave('-1','10')).status,400);
-    assert.deepEqual(await (await financeSave('325.50','0')).json(),{product_cost:'325.5',blower_cost:'0'});
-    assert.deepEqual(await (await financeSave('320','18.25')).json(),{product_cost:'320',blower_cost:'18.25'});
+    assert.deepEqual(await (await financeSave('325.50','0')).json(),{product_cost:'325.5',blower_cost:'0',total_cost:'325.5'});
+    assert.deepEqual(await (await financeSave('320','18.25')).json(),{product_cost:'320',blower_cost:'18.25',total_cost:'338.25'});
     assert.deepEqual((await financeList('滑梯')).orders[0].costs,{product_cost:'320',blower_cost:'18.25'});
     const original=await (await fetch(baseUrl+'/rest/v1/orders?id=eq.finance-order',{headers:supervisorHeaders})).json();
     assert.equal(original[0].customer_info,'private@example.com');

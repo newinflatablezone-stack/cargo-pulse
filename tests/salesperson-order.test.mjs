@@ -97,6 +97,42 @@ test('merchandisers can fill missing freight on the December 1 order list and ed
   assert.equal(visible(follower,older).freight_cost,undefined);
 });
 
+test('merchandiser equipment and blower wattage reach finance by product and respect excluded equipment', t => {
+  const { store, business, follower } = fixture(t);
+  const finance = store.upsertAccount({ email:'equipment-finance@example.com', role:'finance' });
+  const products = [
+    {product_id:'a', product_name:'滑梯', quantity:2, blower:'包风机'},
+    {product_id:'b', product_name:'水球', quantity:3, blower:'无风机'},
+    {product_id:'c', product_name:'气垫', quantity:4, blower:'包气泵'},
+    {product_id:'d', product_name:'城堡', quantity:1}
+  ];
+  const order = store.put('orders', {order_no:'EQUIP-1', order_date:'2026-12-01', current_step:'production', business_id:business.id, products});
+  const request = (actor, action, values={}) => store.orderFinancials(actor.id,{id:order.id,action,...values});
+  const {rows,version} = request(follower,'equipment');
+  assert.equal(rows[1].excluded,true);
+  assert.equal(rows[1].watts,null);
+  assert.throws(() => request(business,'equipment'),{status:403});
+  assert.throws(() => request(finance,'equipment'),{status:403});
+  const items = [{key:'id:a',type:'风机',watts:'750'},{key:'id:c',type:'气泵',watts:''},{key:'id:d',type:'风机',watts:'1100'}];
+  assert.throws(() => request(follower,'save_equipment',{version,items:[items[0],{...items[1],watts:'750'},items[2]]}),{status:400});
+  request(follower,'save_equipment',{version,items});
+  assert.throws(() => request(follower,'save_equipment',{version,items}),{status:409});
+  const snapshot = store.homeCoreSnapshot(follower.id).orders[0];
+  assert.equal(snapshot.order_equipment,undefined);
+  assert.deepEqual(snapshot.equipment_summary,[{type:'风机',watts:'750'},{type:'气泵',watts:null},{type:'风机',watts:'1100'}]);
+  const financeOrder = () => store.financeOrders(finance.id,{action:'list'}).orders[0];
+  assert.equal(financeOrder().blower_count,3);
+  assert.deepEqual(financeOrder().equipment,[
+    {product_name:'滑梯',type:'风机',watts:'750'},
+    {product_name:'气垫',type:'气泵',watts:null},
+    {product_name:'城堡',type:'风机',watts:'1100'}
+  ]);
+  const saved = store.all('orders').find(row=>row.id===order.id);
+  store.put('orders',{...saved,products:[{...products[0],blower:'不包风机'},...products.slice(1)]});
+  assert.equal(financeOrder().blower_count,1);
+  assert.equal(financeOrder().equipment.some(item=>item.product_name==='滑梯'),false);
+});
+
 test('saved manual drafts keep incomplete lines and images private until formal placement', t => {
   const {store,business,other,follower}=fixture(t);
   const request=(action, data={})=>store.salespersonOrder(business.id,{action,...data});

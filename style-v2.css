@@ -1283,6 +1283,12 @@ header nav{margin-left:auto}
 .order-list-amount form:has(>small) .order-money-field{grid-area:1/1}
 .order-list-amount form:has(>small) button{grid-area:1/2;justify-self:end}
 .order-list-amount form>small{grid-column:1/-1;grid-row:2;min-width:0;font-size:10px;line-height:1.25;text-align:left;overflow-wrap:anywhere}
+.order-list-amount .order-list-equipment{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.order-equipment-form [data-equipment-fields]{display:grid;gap:10px}
+.order-equipment-line{display:grid;gap:8px;grid-template-columns:repeat(2,minmax(0,1fr));padding:10px 12px;border:1px solid #dbe7df;border-radius:8px}
+.order-equipment-line strong,.order-equipment-line small{grid-column:1/-1;overflow-wrap:anywhere}
+.order-equipment-line label{margin:0}
+.order-equipment-form [role=status]:empty{display:none}
 @media(min-width:801px){
   .orders .order-card-money-layout{
     grid-template-columns:minmax(55px,78px) minmax(0,1fr) minmax(250px,1.25fr) minmax(88px,136px);

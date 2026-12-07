@@ -16,10 +16,15 @@ function orderFacts(order) {
   const count = Number.isSafeInteger(order.blower_count) && order.blower_count >= 0 ? order.blower_count : null;
   const blowerText = count === null || (count === 0 && order.blower_count_incomplete)
     ? '待确认' : `${count} 台${order.blower_count_incomplete?'（部分待确认）':''}`;
+  const equipment = (order.equipment || []).map(item => {
+    const product = order.products.length > 1 && item.product_name ? item.product_name+' · ' : '';
+    return `<span>${escape(product+item.type+(item.watts?' '+item.watts+' W':''))}</span>`;
+  }).join('');
   return `<dl class="finance-order-facts">
     <div><dt>下单日期</dt><dd class="finance-order-date">${escape(order.order_date || '—')}</dd></div>
     <div><dt>供应商</dt><dd>${escape(order.suppliers?.join('、') || '未分配')}</dd></div>
-    <div><dt>风机数量</dt><dd title="按标为包风机的产品数量计算">${blowerText}</dd></div>
+    <div><dt>风机数量</dt><dd title="按配风机的产品数量计算">${blowerText}</dd></div>
+    ${equipment?`<div><dt>气泵／风机</dt><dd class="finance-equipment">${equipment}</dd></div>`:''}
   </dl>`;
 }
 
@@ -31,7 +36,7 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
       <button type="submit">搜索</button>
       <label class="finance-supplier-filter">供应商<select name="supplier" disabled><option value="">全部供应商</option></select></label>
     </form>
-    <div class="finance-list-info"><p class="finance-status" role="status"></p><small>风机数量按「包风机」的产品数量计算。</small></div>
+    <div class="finance-list-info"><p class="finance-status" role="status"></p><small>风机数量按配风机的产品数量计算。</small></div>
     <div class="finance-table-scroll"></div>
     <nav class="finance-pages" aria-label="财务订单分页"></nav>
   </main>`;

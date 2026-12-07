@@ -591,6 +591,69 @@ function filledOrderListAmount(field,amount){
  return `<span>${ORDER_LIST_AMOUNT_LABELS[field]}</span> <strong>${esc(amount)}</strong>`;
 }
 
+function equipmentSummary(entries=[]){
+ return [...new Set(entries.filter(row=>row.type).map(row=>row.watts?`${row.type} ${row.watts} W`:row.type))].join('、');
+}
+
+async function openOrderEquipment(button,order){
+ const dialog=$('#orderDialog');
+ const activeUser=session?.user?.id;
+ dialog.innerHTML='<form class="order-equipment-form"><button class="x" type="button" aria-label="关闭">×</button><h2>气泵／风机</h2><div data-equipment-fields></div><p role="status">正在读取…</p></form>';
+ const form=dialog.querySelector('form');
+ const status=form.querySelector('[role=status]');
+ const fields=form.querySelector('[data-equipment-fields]');
+ form.querySelector('.x').onclick=()=>dialog.close();
+ dialog.showModal();
+ try{
+  const {rows,version}=await orderFinancialRequest(order.id,'equipment');
+  if(!dialog.open||!form.isConnected)return;
+  const editable=rows.filter(row=>!row.excluded);
+  status.textContent='';
+  fields.innerHTML=rows.map(row=>row.excluded?
+   `<div class="order-equipment-line"><strong>${esc(row.product_name||'产品')}</strong><small>订单注明不配气泵／风机</small></div>`:
+   `<div class="order-equipment-line" data-equipment-line>
+     <strong>${esc(row.product_name||'产品')}</strong>
+     <label>气泵／风机<select ${row.fixed_type?'disabled':''}><option value="">请选择</option>
+       ${['气泵','风机'].map(type=>`<option ${row.type===type?'selected':''}>${type}</option>`).join('')}
+     </select></label>
+     <label data-equipment-watts ${row.type==='风机'?'':'hidden'}>风机功率（W）<input type="number" min="1" max="1000000" step="1" value="${esc(row.watts??'')}" ${row.type==='风机'?'':'disabled'}></label>
+    </div>`).join('');
+  if(!editable.length)return;
+  const controls=[...fields.querySelectorAll('[data-equipment-line]')].map((line,index)=>{
+   const type=line.querySelector('select'),watts=line.querySelector('input'),label=watts.closest('label');
+   type.onchange=()=>{
+    watts.disabled=label.hidden=type.value!=='风机';
+    if(watts.disabled)watts.value='';
+   };
+   return {key:editable[index].key,type,watts};
+  });
+  status.insertAdjacentHTML('beforebegin','<div class="actions"><button class="primary" type="submit">保存</button></div>');
+  const submit=form.querySelector('[type=submit]');
+  form.onsubmit=async event=>{
+   event.preventDefault();
+   if(submit.disabled)return;
+   submit.disabled=true;
+   fields.inert=true;
+   status.textContent='';
+   try{
+    const items=controls.map(({key,type,watts})=>({key,type:type.value,watts:watts.disabled?'':watts.value}));
+    const saved=await orderFinancialRequest(order.id,'save_equipment',{version,items});
+    if(session?.user?.id!==activeUser)return;
+    const current=orders.find(item=>item.id===order.id);
+    if(current)current.equipment_summary=saved.rows;
+    const summary=equipmentSummary(saved.rows);
+    const renderedButton=button.isConnected?button:document.querySelector(`[data-order="${CSS.escape(String(order.id))}"] [data-order-equipment]`);
+    if(renderedButton){
+     renderedButton.textContent=summary||'气泵／风机';
+     renderedButton.title=summary||'填写气泵／风机';
+    }
+    if(form.isConnected&&dialog.open)dialog.close();
+   }catch(error){status.textContent=error.message||'保存失败，请重试。'}
+   finally{submit.disabled=false;fields.inert=false}
+  };
+ }catch(error){status.textContent=error.message||'读取失败，请重新打开。'}
+}
+
 function orderListAmountRow(order){
  if(order.deleted_at||isSupervisor())return '';
  const freight=profile?.role==='follower';
@@ -602,11 +665,21 @@ function orderListAmountRow(order){
  if(date<ORDER_LIST_AMOUNT_START)return '';
  const field=freight?'freight_cost':'order_total_usd';
  const amount=order[field];
+ const equipment=freight&&order.equipment_available;
+ const summary=equipment?equipmentSummary(order.equipment_summary):'';
  return `<div class="order-list-amount">${amount!=null&&amount!==''?filledOrderListAmount(field,amount):
-  `<form data-fill-order-amount="${field}">${freight?orderMoneyInput(field,ORDER_LIST_AMOUNT_LABELS[field],null):salesOrderAmountField(order,true,true)}<button class="secondary" type="submit">保存</button></form>`}<p role="status"></p></div>`;
+  `<form data-fill-order-amount="${field}">${freight?orderMoneyInput(field,ORDER_LIST_AMOUNT_LABELS[field],null):salesOrderAmountField(order,true,true)}<button class="secondary" type="submit">保存</button></form>`}<p role="status"></p>
+  ${equipment?`<button class="secondary order-list-equipment" type="button" data-order-equipment title="${esc(summary||'填写气泵／风机')}" aria-label="编辑气泵／风机">${esc(summary||'气泵／风机')}</button>`:''}</div>`;
 }
 
 function bindOrderListAmounts(){
+ document.querySelectorAll('[data-order-equipment]').forEach(button=>{
+  button.onclick=event=>{
+   event.stopPropagation();
+   const order=orders.find(item=>String(item.id)===button.closest('[data-order]').dataset.order);
+   if(order)void openOrderEquipment(button,order);
+  };
+ });
  document.querySelectorAll('[data-fill-order-amount]').forEach(form=>{
   form.onclick=event=>event.stopPropagation();
   form.onsubmit=async event=>{
@@ -680,7 +753,11 @@ async function mountOrderFinancials(dialog,order){
    input.value=result[field];
    order[field]=result[field];
    const listRow=document.querySelector(`[data-order="${CSS.escape(String(order.id))}"] .order-list-amount`);
-   if(listRow)listRow.innerHTML=filledOrderListAmount(field,result[field]);
+   if(listRow){
+    const equipmentButton=listRow.querySelector('[data-order-equipment]');
+    listRow.innerHTML=filledOrderListAmount(field,result[field]);
+    if(equipmentButton)listRow.append(equipmentButton);
+   }
    status.textContent='已保存';
   }catch(error){status.textContent=error.message||'保存失败，请重试。'}
   finally{input.readOnly=button.disabled=false}

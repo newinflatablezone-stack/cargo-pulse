@@ -18,10 +18,11 @@
 .finance-table-scroll tbody th{width:110px;overflow-wrap:anywhere}
 .finance-order-meta{width:220px}
 .finance-order-facts{display:grid;gap:6px;margin:0;font-size:.85rem}
-.finance-order-facts div{display:grid;grid-template-columns:4em minmax(0,1fr);gap:6px}
+.finance-order-facts div{display:grid;grid-template-columns:5.5em minmax(0,1fr);gap:6px}
 .finance-order-facts dt{color:#516960}
 .finance-order-facts dd{margin:0;overflow-wrap:anywhere}
 .finance-order-date{white-space:nowrap;font-variant-numeric:tabular-nums}
+.finance-equipment{display:grid;gap:4px}
 .finance-table-scroll summary{cursor:pointer;color:#195444;overflow-wrap:anywhere}
 .finance-table-scroll details .order-product-list{margin-top:10px}
 .finance-cost{display:grid;grid-template-columns:repeat(2,minmax(80px,1fr)) auto;gap:8px;align-items:end;min-width:275px}

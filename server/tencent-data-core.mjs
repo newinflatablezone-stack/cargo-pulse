@@ -167,15 +167,40 @@ function productOrderSummary(products) {
   };
 }
 
-function financeBlowerCount(products) {
+function orderEquipmentRows(order, products) {
+  const occurrences = new Map();
+  return products.map(product => {
+    const fingerprint = product === order ? 'legacy' : createHash('sha256')
+      .update(json([product.product_name, product.size, product.requirements])).digest('hex');
+    const occurrence = (occurrences.get(fingerprint) || 0) + 1;
+    occurrences.set(fingerprint, occurrence);
+    const fallback = `${fingerprint}:${occurrence}`;
+    const key = product.product_id ? 'id:'+product.product_id : fallback;
+    const original = normalizeBlowerChoice(product.blower);
+    const description = String(product.blower || '').replace(/\s+/g, '');
+    const excluded = original.startsWith('不包') || /^(?:无|不含|不包含|不含有|没有|不带)(?:风机|气泵)$/.test(description) ||
+      description === '不包含';
+    const fixed_type = original.startsWith('包') ? original.slice(1) : '';
+    const saved = order.order_equipment?.[key] || order.order_equipment?.[fallback];
+    const type = excluded ? '' : fixed_type || saved?.type || '';
+    const watts = type === '风机' && saved?.type === type ? saved.watts : null;
+    return { key, product_name: product.product_name || '', excluded, fixed_type, type, watts };
+  });
+}
+
+function orderEquipmentVersion(rows) {
+  return createHash('sha256').update(json(rows)).digest('hex');
+}
+
+function financeBlowerCount(products, equipment) {
   let blower_count = 0;
   let blower_count_incomplete = products.length === 0;
-  for (const product of products) {
-    const choice = normalizeBlowerChoice(product.blower);
+  for (const [index, product] of products.entries()) {
+    const { type, excluded } = equipment[index];
     const quantity = Number(product.quantity);
-    if (!choice || (choice === '包风机' && (!Number.isSafeInteger(quantity) || quantity < 1))) {
+    if ((!type && !excluded) || (type === '风机' && (!Number.isSafeInteger(quantity) || quantity < 1))) {
       blower_count_incomplete = true;
-    } else if (choice === '包风机') {
+    } else if (type === '风机') {
       blower_count += quantity;
     }
   }
@@ -879,13 +904,20 @@ export class TencentDataStore {
 
   visibleOrderMoney(order, userId) {
     const visible = { ...order };
+    delete visible.order_equipment;
+    delete visible.equipment_available;
+    delete visible.equipment_summary;
     if (!this.ownsOrder(userId, order) &&
         !(this.profile(userId)?.role === 'business' && order.current_step === SALES_SUPPLEMENT)) {
       for (const field of ORDER_MONEY_FIELDS) delete visible[field];
     }
     delete visible.freight_cost;
-    if (present(order.freight_cost) && orderIsInAmountList(order) && this.isFollower(userId) && !this.isSupervisor(userId)) {
-      visible.freight_cost = order.freight_cost;
+    if (this.isFollower(userId) && !this.isSupervisor(userId) && orderIsInAmountList(order)) {
+      if (present(order.freight_cost)) visible.freight_cost = order.freight_cost;
+      const products = Array.isArray(order.products) ? order.products.filter(Boolean) : [];
+      const equipment = orderEquipmentRows(order, products.length ? products : [order]);
+      visible.equipment_available = equipment.some(row => !row.excluded);
+      visible.equipment_summary = equipment.filter(row => row.type).map(({type,watts}) => ({type,watts}));
     }
     return visible;
   }
@@ -1025,11 +1057,13 @@ export class TencentDataStore {
         const paths=this.financeProductImages(order);
         const items = Array.isArray(order.products) ? order.products.filter(Boolean) : [];
         const products = items.length ? items : [{ ...order, image_urls:order.shopify_image_urls, image_paths:paths }];
+        const equipment = orderEquipmentRows(order, items.length ? items : [order]);
         return {
           id:order.id,order_no:order.order_no,
           order_date: /^\d{4}-\d{2}-\d{2}(?:$|T)/.test(order.order_date || '') ? order.order_date.slice(0, 10) : null,
           suppliers:[...suppliersByOrder.get(order.id)],
-          ...financeBlowerCount(products),
+          ...financeBlowerCount(products,equipment),
+          equipment:equipment.filter(item=>item.type).map(({product_name,type,watts})=>({product_name,type,watts})),
           products:products.map(product=>({...fields(product),image_paths:paths.filter(path=>Array.isArray(product.image_paths)&&product.image_paths.includes(path))})),
           costs:readCosts.get(order.id)||{product_cost:null,blower_cost:null}
         };
@@ -1062,6 +1096,31 @@ export class TencentDataStore {
       return { profit_rate: total > 0 ? (product + blower + freight) / (total * 6.5) * 0.95 : null };
     }
     if (this.isFollower(userId) && !this.isSupervisor(userId)) {
+      if (input.action === 'equipment' || input.action === 'save_equipment') {
+        if (!orderIsInAmountList(order)) fail('这笔订单不在列表补录范围内', 400);
+        const items = Array.isArray(order.products) ? order.products.filter(Boolean) : [];
+        const products = items.length ? items : [order];
+        const rows = orderEquipmentRows(order, products);
+        const version = orderEquipmentVersion(rows);
+        if (input.action === 'equipment') return { rows, version };
+        if (input.version !== version) fail('订单配件已更新，请重新打开后填写', 409);
+        const editable = rows.filter(row=>!row.excluded);
+        if (!Array.isArray(input.items) || input.items.length !== editable.length) fail('请核对产品配件', 400);
+        const order_equipment = {};
+        for (const [index, row] of editable.entries()) {
+          const item = input.items[index];
+          if (item?.key !== row.key || !['', '气泵', '风机'].includes(item.type) ||
+              (row.fixed_type && item.type !== row.fixed_type)) fail('请核对产品配件', 400);
+          const watts = parseWeeklyStoredNumber(item.watts, true, '风机功率');
+          if (watts !== null && (item.type !== '风机' || Number(watts) <= 0 || Number(watts) > 1000000)) {
+            fail('风机功率须填有效的正整数（W）', 400);
+          }
+          if (item.type) order_equipment[row.key] = { type:item.type, watts };
+        }
+        const saved = this.put('orders', { ...order, order_equipment });
+        const updated = orderEquipmentRows(saved,products);
+        return { rows:updated, version:orderEquipmentVersion(updated) };
+      }
       if (input.action === 'freight') return { freight_cost: order.freight_cost ?? null };
       if (input.action === 'save_freight' || input.action === 'fill_freight') {
         if (input.action === 'fill_freight') {
@@ -2548,7 +2607,8 @@ export class TencentDataStore {
     if (RETIRED_FEATURE_TABLES.has(table)) throw Object.assign(Error('该历史功能已停用'), { status: 403 });
     if (method === 'GET') return this.query(table, url, rangeHeader, this.visibleRows(table, userId));
     if (table === 'orders' && ['POST', 'PATCH'].includes(method) &&
-        (Array.isArray(body) ? body : [body]).some(row => row && ORDER_MONEY_FIELDS.some(field => Object.hasOwn(row, field)))) {
+        (Array.isArray(body) ? body : [body]).some(row => row && (Object.hasOwn(row, 'order_equipment') ||
+          ORDER_MONEY_FIELDS.some(field => Object.hasOwn(row, field))))) {
       throw Object.assign(Error('请通过订单金额或运费表单保存'), { status: 403 });
     }
     const follower = this.isFollower(userId);

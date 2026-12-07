@@ -103,8 +103,8 @@ test('supervisor profit uses complete product costs without adding the old order
     'id:a':{type:'风机',specs:[{quantity:1,watts:'1100',model:'blower-1100-standard'},{quantity:2,watts:'1100',model:'blower-1100-commercial'}]},
     'id:b':{type:'气泵',specs:[{quantity:3,watts:'500',model:'pump-500'}]}
   }});
-  assert.equal(read().total_cost,'4600.3');
-  assert.equal(rate(),(4600.3+20)/650*0.95);
+  assert.equal(read().total_cost,'5280.3');
+  assert.equal(rate(),(5280.3+20)/650*0.95);
   store.put('orders',{...priced,products:[products[1],products[0]]});
   assert.deepEqual(read().product_cost_rows.map(row=>row.costs.product_cost),['50.2','100.1']);
   assert.equal(read().costs.product_cost,'75');
@@ -189,7 +189,7 @@ test('merchandiser equipment models reach finance by product and are priced by q
   const financeOrder = () => store.financeOrders(finance.id,{action:'list'}).orders[0];
   assert.equal(financeOrder().blower_count,4);
   assert.deepEqual(financeOrder().equipment.map(item=>item.model_label),modelNames);
-  assert.deepEqual(financeOrder().product_cost_rows.map(({costs})=>costs.blower_cost),['2500','0','3150','2050']);
+  assert.deepEqual(financeOrder().product_cost_rows.map(({costs})=>costs.blower_cost),['3000','0','3150','2220']);
   const saved = store.all('orders').find(row=>row.id===order.id);
   store.put('orders',{...saved,products:products.map((product,index)=>
     index===2?{...product,product_name:products[0].product_name}:product)});
@@ -203,7 +203,7 @@ test('merchandiser equipment models reach finance by product and are priced by q
 
   store.put('orders',{...saved,order_equipment:{'id:a':{type:'风机',watts:'750'}}});
   assert.deepEqual(request(follower,'equipment').rows[0].specs,[{quantity:2,watts:'750',model:'blower-750'}]);
-  assert.equal(financeOrder().product_cost_rows[0].costs.blower_cost,'1500');
+  assert.equal(financeOrder().product_cost_rows[0].costs.blower_cost,'1800');
   store.db.prepare('INSERT INTO finance_product_costs VALUES (?,?,?,?)').run(order.id,'id:a','200','1800');
   store.put('orders',{...saved,order_equipment:{'id:a':{type:'风机',specs:[{quantity:2,watts:'1100'}]}}});
   const fallback=store.financeOrders(finance.id,{action:'save',id:order.id,product_key:'id:a',product_cost:'250',blower_cost:'1'});

@@ -176,13 +176,13 @@ function orderProductKeys(order, products) {
 }
 
 const EQUIPMENT_MODELS = [
-  { id:'blower-500', type:'风机', watts:'500', label:'500W 风机', price:650 },
-  { id:'blower-680', type:'风机', watts:'680', label:'680W 风机', price:700 },
-  { id:'blower-750', type:'风机', watts:'750', label:'750W 风机', price:750 },
-  { id:'blower-950', type:'风机', watts:'950', label:'950W 风机', price:850 },
-  { id:'blower-1100-standard', type:'风机', watts:'1100', label:'1100W 普通风机', price:1000 },
-  { id:'blower-1100-commercial', type:'风机', watts:'1100', label:'1100W 商用风机', price:1200 },
-  { id:'blower-1500-commercial', type:'风机', watts:'1500', label:'1500W 商用风机', price:1400 },
+  { id:'blower-500', type:'风机', watts:'500', label:'500W 风机', price:780 },
+  { id:'blower-680', type:'风机', watts:'680', label:'680W 风机', price:840 },
+  { id:'blower-750', type:'风机', watts:'750', label:'750W 风机', price:900 },
+  { id:'blower-950', type:'风机', watts:'950', label:'950W 风机', price:1020 },
+  { id:'blower-1100-standard', type:'风机', watts:'1100', label:'1100W 普通风机', price:1200 },
+  { id:'blower-1100-commercial', type:'风机', watts:'1100', label:'1100W 商用风机', price:1440 },
+  { id:'blower-1500-commercial', type:'风机', watts:'1500', label:'1500W 商用风机', price:1680 },
   { id:'pump-500', type:'气泵', watts:'500', label:'500W 气泵', price:350 },
   { id:'pump-800', type:'气泵', watts:'800', label:'800W 气泵', price:450 },
   { id:'pump-1200', type:'气泵', watts:'1200', label:'1200W 气泵', price:600 },

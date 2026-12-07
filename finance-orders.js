@@ -40,13 +40,17 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
     <div class="finance-table-scroll"></div>
     <nav class="finance-pages" aria-label="财务订单分页"></nav>
   </main>`;
-  root.querySelector('[data-finance-exit]').onclick=onExit;
   const page=root.querySelector('[data-finance-page]');
   const search=page.querySelector('.finance-search'), status=page.querySelector('.finance-status');
   const supplierSelect=search.elements.supplier;
   const list=page.querySelector('.finance-table-scroll'), pagination=page.querySelector('.finance-pages');
   const request=(action,fields)=>api('/rest/v1/rpc/finance_orders',{method:'POST',body:JSON.stringify({action,...fields})});
   let revision=0, query='', supplier='';
+  let imageObserver;
+  root.querySelector('[data-finance-exit]').onclick=()=>{
+    imageObserver?.disconnect();
+    onExit();
+  };
 
   function costLabel(name,label,value) {
     return `<label>${label}<input name="${name}" inputmode="decimal" value="${escape(value)}" maxlength="16" autocomplete="off"></label>`;
@@ -65,11 +69,21 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
       supplierSelect.value=supplier;
       supplierSelect.disabled=false;
       status.textContent=`共 ${result.total} 个订单`;
+      imageObserver?.disconnect();
+      imageObserver=typeof IntersectionObserver==='function'?new IntersectionObserver((entries,observer)=>{
+        for(const entry of entries){
+          if(!entry.isIntersecting)continue;
+          const product=entry.target;
+          observer.unobserve(product);
+          const row=product.closest('[data-finance-order]');
+          if(product.isConnected&&row)void loadProductImages(product,result.orders[Number(row.dataset.financeOrder)]);
+        }
+      },{rootMargin:'180px 0px'}):null;
       list.innerHTML=result.orders.length?`<table><thead><tr><th>订单号</th><th>下单信息</th><th>订单内容</th><th>产品成本</th></tr></thead><tbody>
       ${result.orders.map((order,index)=>`<tr data-finance-order="${index}">
         <th scope="row">${escape(order.order_no)}</th>
         <td class="finance-order-meta">${orderFacts(order)}</td>
-        <td><details><summary>${escape(order.products.map(product=>product.product_name).filter(Boolean).join('、')||'查看产品明细')}</summary></details></td>
+        <td class="finance-products">${productRowsHtml(order)}</td>
         <td><form class="finance-cost">
           ${costLabel('product_cost','产品成本',order.costs.product_cost)}
           ${costLabel('blower_cost','气泵／风机',order.costs.blower_cost)}
@@ -79,15 +93,14 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
         </form></td></tr>`).join('')}</tbody></table>`:'<p>没有符合条件的订单。</p>';
       list.querySelectorAll('[data-finance-order]').forEach(row=>{
         const order=result.orders[Number(row.dataset.financeOrder)];
-        const details=row.querySelector('details'), form=row.querySelector('form'), button=form.querySelector('button'), message=form.querySelector('p');
+        const form=row.querySelector('form'), button=form.querySelector('button'), message=form.querySelector('p');
         const output=form.querySelector('output');
         const refreshTotal=()=>{output.value=totalCost(form.elements.product_cost.value,form.elements.blower_cost.value)};
         form.addEventListener('input',refreshTotal);
-        details.ontoggle=()=>{
-          if(!details.open||details.querySelector('.order-product-list'))return;
-          details.insertAdjacentHTML('beforeend',productRowsHtml(order));
-          void loadProductImages(details,order);
-        };
+        for(const product of row.querySelectorAll('.order-product-row')){
+          if(imageObserver)imageObserver.observe(product);
+          else void loadProductImages(product,order);
+        }
         form.onsubmit=async event=>{
           event.preventDefault();
           if(button.disabled)return;

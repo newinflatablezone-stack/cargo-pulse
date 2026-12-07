@@ -23,8 +23,16 @@
 .finance-order-facts dd{margin:0;overflow-wrap:anywhere}
 .finance-order-date{white-space:nowrap;font-variant-numeric:tabular-nums}
 .finance-equipment{display:grid;gap:4px}
-.finance-table-scroll summary{cursor:pointer;color:#195444;overflow-wrap:anywhere}
-.finance-table-scroll details .order-product-list{margin-top:10px}
+.finance-products .order-product-list{margin:0;gap:8px}
+.finance-products .order-product-list>h3{display:none}
+.finance-products .order-product-row{padding:10px}
+.finance-products h4{overflow-wrap:anywhere;color:#174438}
+.finance-products dl{display:grid;gap:5px;margin:7px 0;font-size:.85rem}
+.finance-products dl>div{display:grid;grid-template-columns:5em minmax(0,1fr);gap:7px}
+.finance-products dt{color:#516960}
+.finance-products dd{margin:0;white-space:pre-line;overflow-wrap:anywhere}
+.finance-products .q-shopify-images{margin:8px 0 0}
+.finance-products .q-shopify-images img{object-fit:contain}
 .finance-cost{display:grid;grid-template-columns:repeat(2,minmax(80px,1fr)) auto;gap:8px;align-items:end;min-width:275px}
 .finance-cost label{display:grid;gap:4px;font-size:.85rem;color:#355a4c}
 .finance-cost input{width:100%;min-width:0;box-sizing:border-box}

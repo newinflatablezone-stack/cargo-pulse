@@ -1015,7 +1015,8 @@ export class TencentDataStore {
     const orders=this.all('orders').filter(order=>this.financeOrderVisible(order));
     const fields=product=>({
       product_name:typeof product.product_name==='string'?product.product_name:'',
-      size:typeof product.size==='string'?product.size:'',
+      size:typeof product.size==='string'?product.size:Array.isArray(product.size)
+        ?product.size.filter(size=>typeof size==='string'&&size.trim()).join('\n'):'',
       quantity:['number','string'].includes(typeof product.quantity)?product.quantity:null,
       requirements:typeof product.requirements==='string'?product.requirements:'',
       blower:typeof product.blower==='string'?product.blower:'',

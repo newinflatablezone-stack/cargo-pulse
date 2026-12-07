@@ -180,11 +180,24 @@ function orderEquipmentRows(order, products) {
     const description = String(product.blower || '').replace(/\s+/g, '');
     const excluded = original.startsWith('不包') || /^(?:无|不含|不包含|不含有|没有|不带)(?:风机|气泵)$/.test(description) ||
       description === '不包含';
-    const fixed_type = original.startsWith('包') ? original.slice(1) : '';
     const saved = order.order_equipment?.[key] || order.order_equipment?.[fallback];
-    const type = excluded ? '' : fixed_type || saved?.type || '';
-    const watts = type === '风机' && saved?.type === type ? saved.watts : null;
-    return { key, product_name: product.product_name || '', excluded, fixed_type, type, watts };
+    const type = excluded ? '' : (original.startsWith('包') ? original.slice(1) : saved?.type || '');
+    let specs = [];
+    if (!excluded && saved?.type === type) {
+      if (Array.isArray(saved.specs)) specs = saved.specs;
+      else if (saved.watts) {
+        const quantity = Number(product.quantity);
+        specs = [{ quantity:Number.isSafeInteger(quantity) && quantity > 0 ? quantity : null, watts:saved.watts }];
+      }
+    }
+    return { key, product_name: product.product_name || '', excluded, type, specs };
+  });
+}
+
+function equipmentForFinance(rows) {
+  return rows.flatMap(({product_name, type, specs}) => {
+    if (!specs.length) return type ? [{ product_name,type,quantity:null,watts:null }] : [];
+    return specs.map(({quantity,watts})=>({product_name,type,quantity,watts}));
   });
 }
 
@@ -196,8 +209,9 @@ function financeBlowerCount(products, equipment) {
   let blower_count = 0;
   let blower_count_incomplete = products.length === 0;
   for (const [index, product] of products.entries()) {
-    const { type, excluded } = equipment[index];
-    const quantity = Number(product.quantity);
+    const { type, excluded, specs } = equipment[index];
+    const recorded = specs.length && specs.every(spec=>Number.isSafeInteger(spec.quantity) && spec.quantity > 0);
+    const quantity = recorded ? specs.reduce((total,spec)=>total+spec.quantity,0) : Number(product.quantity);
     if ((!type && !excluded) || (type === '风机' && (!Number.isSafeInteger(quantity) || quantity < 1))) {
       blower_count_incomplete = true;
     } else if (type === '风机') {
@@ -917,7 +931,7 @@ export class TencentDataStore {
       const products = Array.isArray(order.products) ? order.products.filter(Boolean) : [];
       const equipment = orderEquipmentRows(order, products.length ? products : [order]);
       visible.equipment_available = equipment.some(row => !row.excluded);
-      visible.equipment_summary = equipment.filter(row => row.type).map(({type,watts}) => ({type,watts}));
+      visible.equipment_summary = equipmentForFinance(equipment).map(({type,quantity,watts}) => ({type,quantity,watts}));
     }
     return visible;
   }
@@ -1064,7 +1078,7 @@ export class TencentDataStore {
           order_date: /^\d{4}-\d{2}-\d{2}(?:$|T)/.test(order.order_date || '') ? order.order_date.slice(0, 10) : null,
           suppliers:[...suppliersByOrder.get(order.id)],
           ...financeBlowerCount(products,equipment),
-          equipment:equipment.filter(item=>item.type).map(({product_name,type,watts})=>({product_name,type,watts})),
+          equipment:equipmentForFinance(equipment),
           products:products.map(product=>({...fields(product),image_paths:paths.filter(path=>Array.isArray(product.image_paths)&&product.image_paths.includes(path))})),
           costs:readCosts.get(order.id)||{product_cost:null,blower_cost:null}
         };
@@ -1110,17 +1124,23 @@ export class TencentDataStore {
         const order_equipment = {};
         for (const [index, row] of editable.entries()) {
           const item = input.items[index];
-          if (item?.key !== row.key || !['', '气泵', '风机'].includes(item.type) ||
-              (row.fixed_type && item.type !== row.fixed_type)) fail('请核对产品配件', 400);
-          const watts = parseWeeklyStoredNumber(item.watts, true, '风机功率');
-          if (watts !== null && (item.type !== '风机' || Number(watts) <= 0 || Number(watts) > 1000000)) {
-            fail('风机功率须填有效的正整数（W）', 400);
+          if (item?.key !== row.key || !Array.isArray(item.specs) || item.specs.length > 100) fail('请核对产品配件', 400);
+          const specs = [];
+          for (const spec of item.specs) {
+            if (!spec || typeof spec !== 'object') fail('请核对产品配件', 400);
+            const quantity = parseWeeklyStoredNumber(spec.quantity, true, '配件数量');
+            const watts = parseWeeklyStoredNumber(spec.watts, true, '风机功率');
+            if (quantity === null && watts === null) continue;
+            if (quantity === null || Number(quantity) <= 0 || Number(quantity) > 1000000) fail('配件数量须填有效的正整数', 400);
+            if (watts !== null && (row.type === '气泵' || Number(watts) <= 0 || Number(watts) > 1000000)) {
+              fail('风机功率须填有效的正整数（W）', 400);
+            }
+            specs.push({ quantity:Number(quantity), watts });
           }
-          if (item.type) order_equipment[row.key] = { type:item.type, watts };
+          if (specs.length || row.type) order_equipment[row.key] = { type:row.type, specs };
         }
         const saved = this.put('orders', { ...order, order_equipment });
-        const updated = orderEquipmentRows(saved,products);
-        return { rows:updated, version:orderEquipmentVersion(updated) };
+        return { summary:equipmentForFinance(orderEquipmentRows(saved,products)) };
       }
       if (input.action === 'freight') return { freight_cost: order.freight_cost ?? null };
       if (input.action === 'save_freight' || input.action === 'fill_freight') {

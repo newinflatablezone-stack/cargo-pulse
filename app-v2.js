@@ -592,7 +592,15 @@ function filledOrderListAmount(field,amount){
 }
 
 function equipmentSummary(entries=[]){
- return [...new Set(entries.filter(row=>row.type).map(row=>row.watts?`${row.type} ${row.watts} W`:row.type))].join('、');
+ return entries.map(({type,quantity,watts})=>[type,quantity&&`${quantity} 台`,watts&&`${watts} W`].filter(Boolean).join(' ')).filter(Boolean).join('、');
+}
+
+function equipmentSpecFields(type,spec={}){
+ return `<div class="order-equipment-spec">
+   <label>数量<input name="quantity" type="number" min="1" max="1000000" step="1" value="${esc(spec.quantity??'')}"></label>
+   ${type==='气泵'?'':`<label>功率（W）<input name="watts" type="number" min="1" max="1000000" step="1" value="${esc(spec.watts??'')}"></label>`}
+   <button type="button" class="secondary" data-remove-spec aria-label="删除这组">×</button>
+ </div>`;
 }
 
 async function openOrderEquipment(button,order){
@@ -609,23 +617,25 @@ async function openOrderEquipment(button,order){
   if(!dialog.open||!form.isConnected)return;
   const editable=rows.filter(row=>!row.excluded);
   status.textContent='';
-  fields.innerHTML=rows.map(row=>row.excluded?
-   `<div class="order-equipment-line"><strong>${esc(row.product_name||'产品')}</strong><small>订单注明不配气泵／风机</small></div>`:
-   `<div class="order-equipment-line" data-equipment-line>
-     <strong>${esc(row.product_name||'产品')}</strong>
-     <label>气泵／风机<select ${row.fixed_type?'disabled':''}><option value="">请选择</option>
-       ${['气泵','风机'].map(type=>`<option ${row.type===type?'selected':''}>${type}</option>`).join('')}
-     </select></label>
-     <label data-equipment-watts ${row.type==='风机'?'':'hidden'}>风机功率（W）<input type="number" min="1" max="1000000" step="1" value="${esc(row.watts??'')}" ${row.type==='风机'?'':'disabled'}></label>
-    </div>`).join('');
-  if(!editable.length)return;
+  fields.innerHTML=editable.map(row=>`<section class="order-equipment-line" data-equipment-line>
+     <strong>${esc(row.product_name||'产品')}${row.type?' · '+esc(row.type):''}</strong>
+     <div data-equipment-specs>${(row.specs.length?row.specs:[{}]).map(spec=>equipmentSpecFields(row.type,spec)).join('')}</div>
+     <button type="button" class="secondary" data-add-spec>添加一组</button>
+    </section>`).join('');
+  if(!editable.length){
+   status.textContent='订单注明无需配件';
+   return;
+  }
   const controls=[...fields.querySelectorAll('[data-equipment-line]')].map((line,index)=>{
-   const type=line.querySelector('select'),watts=line.querySelector('input'),label=watts.closest('label');
-   type.onchange=()=>{
-    watts.disabled=label.hidden=type.value!=='风机';
-    if(watts.disabled)watts.value='';
+   const {key,type}=editable[index];
+   const specs=line.querySelector('[data-equipment-specs]');
+   line.querySelector('[data-add-spec]').onclick=()=>{
+    if(specs.childElementCount>=100)return;
+    specs.insertAdjacentHTML('beforeend',equipmentSpecFields(type));
+    specs.lastElementChild.querySelector('input').focus();
    };
-   return {key:editable[index].key,type,watts};
+   specs.onclick=event=>event.target.closest('[data-remove-spec]')?.closest('.order-equipment-spec').remove();
+   return {key,specs};
   });
   status.insertAdjacentHTML('beforebegin','<div class="actions"><button class="primary" type="submit">保存</button></div>');
   const submit=form.querySelector('[type=submit]');
@@ -636,12 +646,15 @@ async function openOrderEquipment(button,order){
    fields.inert=true;
    status.textContent='';
    try{
-    const items=controls.map(({key,type,watts})=>({key,type:type.value,watts:watts.disabled?'':watts.value}));
+    const items=controls.map(({key,specs})=>({key,specs:[...specs.children].map(spec=>({
+     quantity:spec.querySelector('[name=quantity]').value,
+     watts:spec.querySelector('[name=watts]')?.value||''
+    }))}));
     const saved=await orderFinancialRequest(order.id,'save_equipment',{version,items});
     if(session?.user?.id!==activeUser)return;
     const current=orders.find(item=>item.id===order.id);
-    if(current)current.equipment_summary=saved.rows;
-    const summary=equipmentSummary(saved.rows);
+    if(current)current.equipment_summary=saved.summary;
+    const summary=equipmentSummary(saved.summary);
     const renderedButton=button.isConnected?button:document.querySelector(`[data-order="${CSS.escape(String(order.id))}"] [data-order-equipment]`);
     if(renderedButton){
      renderedButton.textContent=summary||'气泵／风机';

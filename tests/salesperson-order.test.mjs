@@ -110,27 +110,42 @@ test('merchandiser equipment and blower wattage reach finance by product and res
   const request = (actor, action, values={}) => store.orderFinancials(actor.id,{id:order.id,action,...values});
   const {rows,version} = request(follower,'equipment');
   assert.equal(rows[1].excluded,true);
-  assert.equal(rows[1].watts,null);
+  assert.deepEqual(rows[1].specs,[]);
   assert.throws(() => request(business,'equipment'),{status:403});
   assert.throws(() => request(finance,'equipment'),{status:403});
-  const items = [{key:'id:a',type:'风机',watts:'750'},{key:'id:c',type:'气泵',watts:''},{key:'id:d',type:'风机',watts:'1100'}];
-  assert.throws(() => request(follower,'save_equipment',{version,items:[items[0],{...items[1],watts:'750'},items[2]]}),{status:400});
+  const items = [
+    {key:'id:a',specs:[{quantity:'2',watts:'750'},{quantity:'1',watts:'1100'}]},
+    {key:'id:c',specs:[{quantity:'4',watts:''}]},
+    {key:'id:d',specs:[{quantity:'1',watts:'950'}]}
+  ];
+  assert.throws(() => request(follower,'save_equipment',{version,items:[items[0],{...items[1],specs:[{quantity:'4',watts:'750'}]},items[2]]}),{status:400});
+  assert.throws(() => request(follower,'save_equipment',{version,items:[{...items[0],specs:[{quantity:'',watts:'750'}]},items[1],items[2]]}),{status:400});
   request(follower,'save_equipment',{version,items});
   assert.throws(() => request(follower,'save_equipment',{version,items}),{status:409});
   const snapshot = store.homeCoreSnapshot(follower.id).orders[0];
   assert.equal(snapshot.order_equipment,undefined);
-  assert.deepEqual(snapshot.equipment_summary,[{type:'风机',watts:'750'},{type:'气泵',watts:null},{type:'风机',watts:'1100'}]);
+  assert.deepEqual(snapshot.equipment_summary,[
+    {type:'风机',quantity:2,watts:'750'},
+    {type:'风机',quantity:1,watts:'1100'},
+    {type:'气泵',quantity:4,watts:null},
+    {type:'',quantity:1,watts:'950'}
+  ]);
   const financeOrder = () => store.financeOrders(finance.id,{action:'list'}).orders[0];
   assert.equal(financeOrder().blower_count,3);
   assert.deepEqual(financeOrder().equipment,[
-    {product_name:'滑梯',type:'风机',watts:'750'},
-    {product_name:'气垫',type:'气泵',watts:null},
-    {product_name:'城堡',type:'风机',watts:'1100'}
+    {product_name:'滑梯',type:'风机',quantity:2,watts:'750'},
+    {product_name:'滑梯',type:'风机',quantity:1,watts:'1100'},
+    {product_name:'气垫',type:'气泵',quantity:4,watts:null},
+    {product_name:'城堡',type:'',quantity:1,watts:'950'}
   ]);
   const saved = store.all('orders').find(row=>row.id===order.id);
   store.put('orders',{...saved,products:[{...products[0],blower:'不包风机'},...products.slice(1)]});
-  assert.equal(financeOrder().blower_count,1);
+  assert.equal(financeOrder().blower_count,0);
   assert.equal(financeOrder().equipment.some(item=>item.product_name==='滑梯'),false);
+
+  store.put('orders',{...saved,order_equipment:{'id:a':{type:'风机',watts:'750'}}});
+  assert.deepEqual(request(follower,'equipment').rows[0].specs,[{quantity:2,watts:'750'}]);
+  assert.deepEqual(financeOrder().equipment[0],{product_name:'滑梯',type:'风机',quantity:2,watts:'750'});
 });
 
 test('saved manual drafts keep incomplete lines and images private until formal placement', t => {

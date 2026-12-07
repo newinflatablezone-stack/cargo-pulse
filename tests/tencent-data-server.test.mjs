@@ -147,13 +147,13 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
     assert.equal((await shipRow('ship-required')).current_step,'production');
     const shippingForm=await (await shipRpc('order_financials',{id:'ship-required',action:'shipping_form'})).json();
     assert.deepEqual(shippingForm.models.map(({label})=>label),[
-      '500W 风机','680W 风机','750W 风机','950W 风机','1100W 普通风机','1100W 商用风机','1500W 商用风机',
-      '500W 气泵','800W 气泵','1200W 气泵','1800W 气泵'
+      '500W 风机','680W 风机','750W 风机','950W 风机','1100W 普通风机','1100W 商用风机','1500W 普通风机','1500W 商用风机',
+      '600W 气泵','800W 气泵','1200W 气泵','1800W 气泵'
     ]);
-    const group={quantity:2,model:'pump-800',watts:'1',price:'1'};
+    const group={quantity:2,model:'pump-600',watts:'1',price:'1'};
     const shippingItems=specs=>({freight_cost:'0',equipment:{version:shippingForm.version,items:[{key:shippingForm.rows[0].key,specs}]}});
     assert.equal((await transitionShip('ship-required',start,shippingItems([group,{}]))).status,400);
-    const financials=shippingItems([group,{quantity:1,model:'blower-950'}]);
+    const financials=shippingItems([group,{quantity:1,model:'blower-1500-standard'},{quantity:1,model:'blower-1500-commercial'}]);
     assert.equal((await transitionShip('ship-required',start,financials)).status,200);
     assert.equal((await shipRow('ship-required')).freight_cost,'0');
     assert.equal((await transitionShip('ship-before','2026-12-06T15:59:59.000Z')).status,200);
@@ -223,10 +223,10 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
     const financeList=async (query,supplier)=>(await post('finance_orders',financeHeaders,{action:'list',query,supplier})).json();
     const shippedFinance=(await financeList('SHIP-NEW')).orders[0];
     assert.equal(shippedFinance.freight_cost,'0');
-    assert.deepEqual(shippedFinance.products[0].equipment.map(({type,quantity,watts})=>({type,quantity,watts})),
-      [{type:'气泵',quantity:2,watts:'800'},{type:'风机',quantity:1,watts:'950'}]);
+    assert.deepEqual(shippedFinance.products[0].equipment.map(({model_label,quantity,watts})=>[model_label,quantity,watts]),
+      [['600W 气泵',2,'600'],['1500W 普通风机',1,'1500'],['1500W 商用风机',1,'1500']]);
     const shippedSave=await post('finance_orders',financeHeaders,{action:'save',id:shippedFinance.id,product_cost:'250.50'});
-    assert.deepEqual(await shippedSave.json(),{product_cost:'250.5',blower_cost:'1920',total_cost:'2170.5'});
+    assert.deepEqual(await shippedSave.json(),{product_cost:'250.5',blower_cost:'3980',total_cost:'4230.5'});
     const expectedProduct={product_name:'滑梯',size:'4m\n5m',quantity:2,requirements:'蓝色',blower:'包风机',factory_name:'工厂一',
       supplier:'工厂一',blower_count:2,blower_count_incomplete:false,equipment_excluded:false,
       equipment:[{product_name:'滑梯',type:'风机',quantity:null,watts:null}],

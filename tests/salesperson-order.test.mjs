@@ -104,6 +104,7 @@ test('supervisor profit uses complete product costs without adding the old order
     'id:b':{type:'气泵',specs:[{quantity:3,watts:'500',model:'pump-500'}]}
   }});
   assert.equal(read().total_cost,'5280.3');
+  assert.deepEqual(read().products[1].equipment.map(({model_label,watts})=>[model_label,watts]),[['600W 气泵','600']]);
   assert.equal(rate(),(5280.3+20)/650*0.95);
   store.put('orders',{...priced,products:[products[1],products[0]]});
   assert.deepEqual(read().product_cost_rows.map(row=>row.costs.product_cost),['50.2','100.1']);
@@ -170,7 +171,7 @@ test('merchandiser equipment models reach finance by product and are priced by q
   assert.throws(() => request(finance,'equipment'),{status:403});
   const items = [
     {key:'id:a',specs:[{quantity:'2',model:'blower-750'},{quantity:'1',model:'blower-1100-standard'}]},
-    {key:'id:c',specs:[{quantity:'3',model:'pump-500'},{quantity:'1',model:'pump-800'}]},
+    {key:'id:c',specs:[{quantity:'3',model:'pump-600'},{quantity:'1',model:'pump-800'}]},
     {key:'id:d',specs:[{quantity:'1',model:'blower-950'},{quantity:'2',model:'pump-1200'}]}
   ];
   assert.throws(() => request(follower,'save_equipment',{version,items:[items[0],{...items[1],specs:[{quantity:'4',model:'pump-999'}]},items[2]]}),{status:400});
@@ -209,6 +210,8 @@ test('merchandiser equipment models reach finance by product and are priced by q
   const fallback=store.financeOrders(finance.id,{action:'save',id:order.id,product_key:'id:a',product_cost:'250',blower_cost:'1'});
   assert.equal(fallback.blower_cost,'1800');
   assert.deepEqual(request(follower,'equipment').rows[0].specs,[{quantity:2,watts:'1100'}]);
+  store.put('orders',{...saved,order_equipment:{'id:a':{type:'风机',specs:[{quantity:1,watts:'1500'}]}}});
+  assert.equal(financeOrder().product_cost_rows[0].costs.blower_cost,'1680');
 });
 
 test('saved manual drafts keep incomplete lines and images private until formal placement', t => {

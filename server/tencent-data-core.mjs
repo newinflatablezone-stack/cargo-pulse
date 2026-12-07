@@ -182,19 +182,26 @@ const EQUIPMENT_MODELS = [
   { id:'blower-950', type:'风机', watts:'950', label:'950W 风机', price:1020 },
   { id:'blower-1100-standard', type:'风机', watts:'1100', label:'1100W 普通风机', price:1200 },
   { id:'blower-1100-commercial', type:'风机', watts:'1100', label:'1100W 商用风机', price:1440 },
+  { id:'blower-1500-standard', type:'风机', watts:'1500', label:'1500W 普通风机', price:1600 },
   { id:'blower-1500-commercial', type:'风机', watts:'1500', label:'1500W 商用风机', price:1680 },
-  { id:'pump-500', type:'气泵', watts:'500', label:'500W 气泵', price:350 },
+  { id:'pump-600', type:'气泵', watts:'600', label:'600W 气泵', price:350 },
   { id:'pump-800', type:'气泵', watts:'800', label:'800W 气泵', price:450 },
   { id:'pump-1200', type:'气泵', watts:'1200', label:'1200W 气泵', price:600 },
   { id:'pump-1800', type:'气泵', watts:'1800', label:'1800W 气泵', price:900 }
 ];
 const EQUIPMENT_BY_ID = new Map(EQUIPMENT_MODELS.map(model=>[model.id,model]));
+EQUIPMENT_BY_ID.set('pump-500', EQUIPMENT_BY_ID.get('pump-600'));
 const EQUIPMENT_OPTIONS = EQUIPMENT_MODELS.map(({id,type,label})=>({id,type,label}));
 
 function equipmentModelForSpec(type, spec) {
   if (spec.model) return EQUIPMENT_BY_ID.get(spec.model) || null;
   if (!type) return null;
-  const matches = EQUIPMENT_MODELS.filter(model=>model.type===type && model.watts===String(spec.watts));
+  const watts = String(spec.watts);
+  // Older wattage-only entries used the previous catalog, where 1500W was commercial
+  // and the 600W pump was labeled as 500W.
+  if (type==='风机' && watts==='1500') return EQUIPMENT_BY_ID.get('blower-1500-commercial');
+  if (type==='气泵' && watts==='500') return EQUIPMENT_BY_ID.get('pump-600');
+  const matches = EQUIPMENT_MODELS.filter(model=>model.type===type && model.watts===watts);
   return matches.length===1 ? matches[0] : null;
 }
 
@@ -218,7 +225,7 @@ function orderEquipmentRows(order, products) {
     }
     specs = specs.map(spec=>{
       const model = equipmentModelForSpec(type,spec);
-      return model ? {...spec,model:model.id} : spec;
+      return model ? {...spec,model:model.id,watts:model.watts} : spec;
     });
     return { key, product_name: product.product_name || '', excluded, none:!excluded&&!type&&saved?.none===true, type, specs };
   });

@@ -203,6 +203,7 @@ button:disabled{cursor:not-allowed;opacity:.48;transform:none!important}
 .order-card:before{top:10px;bottom:10px;width:3px}
 .order-card.yellow:before,.order-card.red:before,.order-card.proof-blue:before{width:4px}
 .order-no{font-size:14px;line-height:1.4;font-weight:650}
+.factory-order-number{display:block;margin-top:2px;color:#526159;font-size:10px;white-space:nowrap;font-variant-numeric:tabular-nums}
 .card-main{margin:4px 0 8px;gap:14px}
 .order-card h3{font-size:13px;line-height:1.45;font-weight:600;margin:0 0 2px}
 .order-card h3 small{font-size:12px}

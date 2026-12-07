@@ -30,6 +30,33 @@ function attachImage(store, id) {
   store.put('order_images', { order_id: id, object_path: `${id}/product-image-photo.jpg`, file_name: '产品图片' });
 }
 
+test('factory numbers are backfilled from December 1, unique, and reserved after deletion', t => {
+  const {store}=fixture(t);
+  const insert=store.db.prepare("INSERT INTO records(table_name,record_id,data) VALUES ('orders',?,?)");
+  for(const order of [
+    {id:'earlier',order_no:'OLD-1',order_date:'2026-11-30'},
+    {id:'cutoff',order_no:'#9084',order_date:'2026-12-01'},
+    {id:'manual',order_no:'MAN-1',created_at:'2026-11-30T16:00:00Z'},
+    {id:'draft',order_no:'DRAFT-1',order_date:'2026-12-01',current_step:'salesperson_draft'},
+    {id:'trash',order_no:'TRASH-1',order_date:'2026-12-01',deleted_at:'2026-12-02'}
+  ]) insert.run(order.id,JSON.stringify(order));
+  assert.equal(store.backfillFactoryOrderNumbers(),2);
+  assert.equal(store.backfillFactoryOrderNumbers(),0);
+  const rows=Object.fromEntries(store.all('orders').map(row=>[row.id,row]));
+  for(const id of ['cutoff','manual']) assert.match(rows[id].factory_order_no,/^(?=.*[A-Z])(?=.*\d)[A-Z0-9]{4}$/);
+  for(const id of ['earlier','draft','trash']) assert.equal(rows[id].factory_order_no,undefined);
+  assert.equal(rows.cutoff.order_no,'#9084');
+  const numbers=new Set([rows.cutoff.factory_order_no,rows.manual.factory_order_no]);
+  store.remove('orders',['cutoff']);
+  assert.throws(()=>store.db.prepare('INSERT INTO factory_order_numbers VALUES (?,?)').run(rows.cutoff.factory_order_no,'different-id'));
+  for(let index=0;index<60;index++){
+    const created=store.put('orders',{order_no:'NEW-'+index,order_date:'2026-12-02',factory_order_no:rows.cutoff.factory_order_no});
+    assert.equal(numbers.has(created.factory_order_no),false);
+    numbers.add(created.factory_order_no);
+    assert.equal(store.put('orders',{...created,product_name:'已更新'}).factory_order_no,created.factory_order_no);
+  }
+});
+
 test('the order owner edits the USD total, merchandisers edit freight, and only the supervisor sees the complete rate', t => {
   const { store, business, other, follower, supervisor } = fixture(t);
   const finance = store.upsertAccount({ email: 'costs@example.com', role: 'finance' });

@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomInt, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 
 // Keep the data service self-contained: the live deployer copies this file
@@ -408,6 +408,16 @@ function parseWeeklyStoredNumber(value, integer, label) {
 
 const ORDER_MONEY_FIELDS = ['order_total_usd', 'freight_cost', 'shopify_order_total', 'shopify_order_currency', 'shopify_order_partially_refunded'];
 const ORDER_LIST_AMOUNT_START = '2026-12-01';
+const FACTORY_ORDER_NUMBER_START = '2026-12-01';
+const FACTORY_ORDER_NUMBER_SPACE = 36 ** 4;
+
+function shouldIssueFactoryOrderNumber(order) {
+  if (order.deleted_at || order.current_step===SALESPERSON_DRAFT || !orderNumberKey(order.order_no)) return false;
+  const created = new Date(order.created_at);
+  const date = typeof order.order_date==='string' && /^\d{4}-\d{2}-\d{2}(?:$|T)/.test(order.order_date)
+    ? order.order_date.slice(0,10) : (Number.isFinite(+created) ? beijingOrderDate(created) : '');
+  return date>=FACTORY_ORDER_NUMBER_START;
+}
 
 function orderIsInAmountList(order) {
   const created = new Date(order.created_at);
@@ -590,6 +600,12 @@ export class TencentDataStore {
         blower_cost text,
         primary key (order_id, product_key)
       );
+      create table if not exists factory_order_numbers (
+        number text primary key not null check (
+          length(number)=4 and number not glob '*[^A-Z0-9]*' and number glob '*[A-Z]*' and number glob '*[0-9]*'
+        ),
+        order_id text not null unique
+      );
     `);
   }
 
@@ -613,6 +629,26 @@ export class TencentDataStore {
     if (!next.id && table !== 'app_settings' && table !== 'internal_resource_tables') next.id = randomUUID();
     const id = String(next.id ?? next.key ?? next.resource_key);
     if (!id || id === 'undefined') throw Error(`缺少 ${table} 主键`);
+    const eligible=table==='orders' && shouldIssueFactoryOrderNumber(next);
+    const ownTransaction=eligible && !this.db.isTransaction;
+    if (ownTransaction) this.db.exec('BEGIN IMMEDIATE');
+    try {
+      if (table==='orders') {
+        const number=this.factoryOrderNumber(id,eligible);
+        if (number) next.factory_order_no=number;
+        else delete next.factory_order_no;
+      }
+      this.writeRecord(table,next,id);
+      if (ownTransaction) this.db.exec('COMMIT');
+    } catch (error) {
+      if (ownTransaction) this.db.exec('ROLLBACK');
+      throw error;
+    }
+    this.tableCache.delete(table);
+    return next;
+  }
+
+  writeRecord(table,next,id) {
     const orderKey=table==='orders'&&!next.deleted_at?orderNumberKey(next.order_no):'';
     const conflictClause='on conflict(table_name,record_id) do update set data=excluded.data';
     if (orderKey) {
@@ -631,8 +667,32 @@ export class TencentDataStore {
     } else {
       this.db.prepare('insert into records(table_name,record_id,data) values(?,?,?) '+conflictClause).run(table,id,json(next));
     }
-    this.tableCache.delete(table);
-    return next;
+  }
+
+  factoryOrderNumber(id,eligible) {
+    const existing=this.db.prepare('SELECT number FROM factory_order_numbers WHERE order_id=?').get(id);
+    if (existing || !eligible) return existing?.number;
+    const reserve=this.db.prepare('INSERT INTO factory_order_numbers(number,order_id) VALUES (?,?) ON CONFLICT(number) DO NOTHING');
+    const start=randomInt(FACTORY_ORDER_NUMBER_SPACE);
+    for (let offset=0;offset<FACTORY_ORDER_NUMBER_SPACE;offset++) {
+      const number=((start+offset)%FACTORY_ORDER_NUMBER_SPACE).toString(36).toUpperCase().padStart(4,'0');
+      if (/[A-Z]/.test(number) && /[0-9]/.test(number) && reserve.run(number,id).changes) return number;
+    }
+    throw Object.assign(Error('4 位工厂单号已用尽'),{status:409});
+  }
+
+  backfillFactoryOrderNumbers() {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const orders=this.all('orders').filter(order=>shouldIssueFactoryOrderNumber(order) && !order.factory_order_no);
+      for (const order of orders) this.put('orders',order);
+      this.db.exec('COMMIT');
+      return orders.length;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      this.tableCache.delete('orders');
+      throw error;
+    }
   }
 
   archiveDuplicateOrderCopies(number, verifiedIds) {

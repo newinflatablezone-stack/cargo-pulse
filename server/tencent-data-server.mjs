@@ -857,5 +857,7 @@ function promoteUnclaimedShopifyOrders(store) {
 }
 
 promoteUnclaimedShopifyOrders(store);
+const factoryNumbersBackfilled=store.backfillFactoryOrderNumbers();
+if (factoryNumbersBackfilled) console.log('已补发工厂单号：'+factoryNumbersBackfilled+' 单');
 startShopifySync(store);
 server.listen(PORT, '127.0.0.1', () => console.log(`Cargo Pulse Tencent data service listening on 127.0.0.1:${PORT}`));

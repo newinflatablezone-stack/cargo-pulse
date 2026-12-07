@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import ExcelJS from 'exceljs';
 import { TencentDataStore } from '../server/tencent-data-core.mjs';
 
 async function freePort() {
@@ -44,6 +45,10 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
   store.put('orders', { id: 'second-order', order_no: 'TRACK-2' });
   store.put('orders', {id:'factory-handoff',order_no:'HANDOFF-1',order_date:'2025-01-01',current_step:'business_placed',factory_name:'Factory A'});
   store.put('order_events', {id:'factory-start',order_id:'factory-handoff',step_key:'business_placed'});
+  store.db.prepare("INSERT INTO records(table_name,record_id,data) VALUES ('orders',?,?)").run('backfill-factory-number',JSON.stringify({
+    id:'backfill-factory-number',order_no:'BACKFILL-1',order_date:'2026-12-01',current_step:'production',
+    products:[{product_name:'测试城堡',quantity:2},{product_name:'测试帐篷',quantity:1}]
+  }));
   store.put('orders', {id:'shopify-pending-delete',order_no:'#TEST-DELETE',shopify_order_id:'gid://shopify/Order/12345',current_step:'sales_supplement'});
   store.put('orders', {id:'finance-order',order_no:'FIN-1',order_date:'2026-12-01',current_step:'production',customer_info:'private@example.com',
     factory_name:'工厂一',tracking_no:'SECRET-TRACKING',business_name:'Sherry',products:[
@@ -124,6 +129,19 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
     });
     const followerSession = await followerLogin.json();
     const followerHeaders = { Authorization: `Bearer ${followerSession.access_token}`, 'Content-Type': 'application/json' };
+    const backfilled=await (await fetch(baseUrl+'/rest/v1/orders?id=eq.backfill-factory-number',{headers:followerHeaders})).json();
+    const factoryNumber=backfilled[0].factory_order_no;
+    assert.match(factoryNumber,/^(?=.*[A-Z])(?=.*\d)[A-Z0-9]{4}$/);
+    const workbookResponse=await fetch(baseUrl+'/storage/v1/factory-workbook',{
+      method:'POST',headers:followerHeaders,body:JSON.stringify({order_ids:['backfill-factory-number']})
+    });
+    assert.equal(workbookResponse.status,200);
+    const factoryWorkbook=new ExcelJS.Workbook();
+    await factoryWorkbook.xlsx.load(Buffer.from(await workbookResponse.arrayBuffer()));
+    const factorySheet=factoryWorkbook.getWorksheet('工厂下单');
+    assert.equal(factorySheet.getCell('I1').value,'工厂单号');
+    assert.equal(factorySheet.getCell('I2').value,factoryNumber);
+    assert.equal(factorySheet.getCell('I3').value,factoryNumber);
     const access = await fetch(`${baseUrl}/rest/v1/rpc/internal_resource_permissions`, { method: 'POST', headers: followerHeaders, body: '{}' });
     assert.equal(access.status, 200);
     assert.equal((await access.json()).can_edit, true);

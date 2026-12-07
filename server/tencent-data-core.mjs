@@ -408,6 +408,7 @@ function project(row, select) {
 export class TencentDataStore {
   constructor(file) {
     this.db = new DatabaseSync(file);
+    this.db.function('order_number_key',{deterministic:true},orderNumberKey);
     this.tableCache = new Map();
     this.db.exec(`
       pragma journal_mode=WAL;
@@ -483,10 +484,80 @@ export class TencentDataStore {
     if (!next.id && table !== 'app_settings' && table !== 'internal_resource_tables') next.id = randomUUID();
     const id = String(next.id ?? next.key ?? next.resource_key);
     if (!id || id === 'undefined') throw Error(`缺少 ${table} 主键`);
-    this.db.prepare('insert into records(table_name,record_id,data) values(?,?,?) on conflict(table_name,record_id) do update set data=excluded.data')
-      .run(table, id, json(next));
+    const orderKey=table==='orders'&&!next.deleted_at?orderNumberKey(next.order_no):'';
+    const conflictClause='on conflict(table_name,record_id) do update set data=excluded.data';
+    if (orderKey) {
+      // Check and write in one SQLite statement so concurrent creates cannot
+      // both admit the same number. Existing twins can still be updated in place.
+      const activeNumber=`table_name='orders' and coalesce(json_extract(data,'$.deleted_at'),'')=''
+        and order_number_key(json_extract(data,'$.order_no'))=?`;
+      const result=this.db.prepare(`
+        insert into records(table_name,record_id,data)
+        select 'orders',?,?
+        where exists(select 1 from records where record_id=? and ${activeNumber})
+          or not exists(select 1 from records where record_id<>? and ${activeNumber})
+        ${conflictClause}
+      `).run(id,json(next),id,orderKey,id,orderKey);
+      if (!result.changes) throw Object.assign(Error('订单号已存在'),{status:409});
+    } else {
+      this.db.prepare('insert into records(table_name,record_id,data) values(?,?,?) '+conflictClause).run(table,id,json(next));
+    }
     this.tableCache.delete(table);
     return next;
+  }
+
+  archiveDuplicateOrderCopies(number, verifiedIds) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const rows=this.all('orders').filter(row=>!row.deleted_at&&orderNumberKey(row.order_no)===orderNumberKey(number));
+      if (rows.length<=1) {
+        this.db.exec('COMMIT');
+        return {archived:0};
+      }
+      if (rows.length!==verifiedIds.length||rows.some(row=>!verifiedIds.includes(row.id))) throw Error('待归并订单与核对清单不一致');
+      const required=['customer_info','order_date','product_name'];
+      const keys=[...required,'business_name','quantity','current_step','size','tracking_no','blower_tracking_no','shopify_order_id'];
+      for (const key of keys) {
+        const values=new Set(rows.map(row=>String(row[key]??'').trim().replace(/\s+/g,' ').toLowerCase()).filter(Boolean));
+        if (values.size>1 || (required.includes(key)&&rows.some(row=>!present(row[key])))) {
+          throw Error('重复订单的 '+key+' 需要人工核对');
+        }
+      }
+      const relationTables=['order_shipments','order_issues','order_images','order_events','order_factories'];
+      const relations=relationTables.map(table=>this.all(table));
+      const scores=new Map(rows.map(row=>[row.id,relations.map(items=>items.filter(item=>item.order_id===row.id).length)]));
+      rows.sort((a,b)=>{
+        const aScore=scores.get(a.id),bScore=scores.get(b.id);
+        return bScore.reduce((first,value,index)=>first||value-aScore[index],0) ||
+          String(b.updated_at||'').localeCompare(String(a.updated_at||'')) ||
+          String(a.created_at||'').localeCompare(String(b.created_at||'')) || a.id.localeCompare(b.id);
+      });
+      const [primary,...duplicates]=rows;
+      const readCosts=this.db.prepare('SELECT product_cost,blower_cost FROM finance_order_costs WHERE order_id=?');
+      const costs=rows.map(row=>readCosts.get(row.id)).filter(Boolean);
+      const amounts=['product_cost','blower_cost'].map(field=>{
+        const values=[...new Set(costs.map(cost=>cost[field]).filter(value=>value!=null))];
+        if (values.length>1) throw Error('重复订单的成本需要人工核对');
+        return values[0]??null;
+      });
+      const updated={...primary};
+      for (const key of ['shopify_order_id','tracking_no','blower_tracking_no','size','requirements','abnormal_note']) {
+        if (!present(updated[key])) updated[key]=duplicates.find(row=>present(row[key]))?.[key]??updated[key];
+      }
+      this.put('orders',updated);
+      if (amounts.some(value=>value!=null)) this.db.prepare(`
+        INSERT INTO finance_order_costs(order_id,product_cost,blower_cost) VALUES(?,?,?)
+        ON CONFLICT(order_id) DO UPDATE SET product_cost=excluded.product_cost,blower_cost=excluded.blower_cost
+      `).run(primary.id,...amounts);
+      const timestamp=now();
+      for (const row of duplicates) this.put('orders',{...row,deleted_at:timestamp,updated_at:timestamp,duplicate_of:primary.id});
+      this.db.exec('COMMIT');
+      return {archived:duplicates.length, retained:primary.id};
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      this.tableCache.delete('orders');
+      throw error;
+    }
   }
 
   correctStoredFactoryName() {
@@ -2267,6 +2338,22 @@ export class TencentDataStore {
   }
 
   mutate(table, method, url, body, userId, prefer = '', rangeHeader = '') {
+    if (table!=='orders'||!['POST','PATCH'].includes(method)||this.db.isTransaction) {
+      return this.mutateRows(table,method,url,body,userId,prefer,rangeHeader);
+    }
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const result=this.mutateRows(table,method,url,body,userId,prefer,rangeHeader);
+      this.db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      this.tableCache.delete('orders');
+      throw error;
+    }
+  }
+
+  mutateRows(table, method, url, body, userId, prefer = '', rangeHeader = '') {
     if (table === 'shopify_order_intake') throw Object.assign(Error('请通过 Shopify 订单认领接口操作'), {status:403});
     if (['order_issues', 'order_issue_reads'].includes(table)) throw Object.assign(Error('问题记录只能通过订单问题接口访问'), { status: 403 });
     if (RETIRED_FEATURE_TABLES.has(table)) throw Object.assign(Error('该历史功能已停用'), { status: 403 });
@@ -2323,6 +2410,7 @@ export class TencentDataStore {
       if (table === 'orders') this.assertShopifyHandoffWritable(row, body);
       let next = { ...row, ...body };
       if (table === 'orders') {
+        if (next.id!==row.id) throw Object.assign(Error('不能修改订单记录 ID'),{status:400});
         next = this.preserveShopifyIdentity(this.normalizeOrderOwner(this.normalizeOrderDestination(next, userId, row), body), row);
         if (row.factory_name && next.factory_name!==row.factory_name && Array.isArray(row.products) && row.products.some(product=>product.factory_name===row.factory_name)) {
           if (!String(next.factory_name||'').trim()) throw Object.assign(Error('请为该工厂负责的产品指定新工厂'),{status:400});

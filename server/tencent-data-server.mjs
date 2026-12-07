@@ -17,6 +17,14 @@ await mkdir(UPLOAD_DIR, { recursive: true });
 const store = new TencentDataStore(DB_FILE);
 store.correctStoredFactoryName();
 store.archiveUnclaimedShopifyExtraCosts();
+try {
+  const duplicate = store.archiveDuplicateOrderCopies('#9039',[
+    'b8b0510b-80fb-4d49-80df-aa340fc837b8',
+    '64a9eec2-494d-45f0-9a35-e2aedbafc453',
+    '797eb008-959c-49a5-8d44-66a153a382cc'
+  ]);
+  if (duplicate.archived) console.log('订单 #9039 重复记录已移入回收站：'+duplicate.archived+' 条');
+} catch (error) { console.warn('订单 #9039 重复记录需要核对',error.message); }
 
 // One-time cleanup of the closed test thread reported for order #8934.
 function archiveTestIssue8934() {

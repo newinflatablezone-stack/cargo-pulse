@@ -144,7 +144,10 @@ test('the sync skips full refunds, archives existing Shopify orders, and keeps p
   store.put('orders', { id: 'manual-same-number', order_no: '#9052', current_step: 'production' });
   store.put('orders', {id:'unlinked-full',order_no:'#9044',current_step:'rendering',customer_info:'buyer@example.com'});
   store.put('orders', {id:'unlinked-partial',order_no:'#9043',current_step:'production',customer_info:'buyer@example.com'});
-  store.put('orders', {id:'unrelated-contact',order_no:'9044',current_step:'production',customer_info:'other@example.com'});
+  // Historical duplicates can predate the normalized order number guard.
+  const unrelated={id:'unrelated-contact',order_no:'9044',current_step:'production',customer_info:'other@example.com'};
+  store.db.prepare("INSERT INTO records(table_name,record_id,data) VALUES ('orders',?,?)").run(unrelated.id,JSON.stringify(unrelated));
+  store.tableCache.delete('orders');
   store.put('shopify_order_intake', { id: freshFull.id, order_no: '#9052' });
   const calls = [];
   let tick;

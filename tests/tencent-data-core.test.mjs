@@ -11,6 +11,51 @@ function fixture() {
   return { store, close: () => { store.db.close(); rmSync(dir, { recursive: true, force: true }); } };
 }
 
+test('active order numbers are unique across creates, renames and restores', () => {
+  const {store,close}=fixture();
+  try {
+    const follower=store.upsertAccount({email:'duplicate-guard@example.com',role:'follower'});
+    const endpoint=new URL('http://local/rest/v1/orders');
+    const payload={order_no:'#Test-01',customer_info:'Test Buyer\n10 Main St, Austin, TX 78701\ntest@example.com\n+1 512 555 0100'};
+    const [first]=store.mutate('orders','POST',endpoint,payload,follower.id);
+    assert.throws(()=>store.mutate('orders','POST',endpoint,[
+      {...payload,order_no:'batch-unrelated'},{...payload,order_no:' test-01 '}
+    ],follower.id),{status:409});
+    assert.equal(store.all('orders').length,1);
+    const second=store.put('orders',{order_no:'Test-02'});
+    const edit=new URL(endpoint+'?id=eq.'+second.id);
+    assert.throws(()=>store.mutate('orders','PATCH',edit,{order_no:'# test-01'},follower.id),{status:409});
+    assert.throws(()=>store.mutate('orders','PATCH',edit,{id:'changed-id'},follower.id),{status:400});
+    const archived=store.put('orders',{order_no:'test-01',deleted_at:'2026-12-07'});
+    assert.throws(()=>store.put('orders',{...archived,deleted_at:null}),{status:409});
+    store.put('orders',{...first,order_no:' Test-01 ',current_step:'production'});
+    assert.equal(store.all('orders').find(row=>row.id===first.id).current_step,'production');
+  } finally {close()}
+});
+
+test('verified duplicate recovery keeps the richest order and archives the copies with their history', () => {
+  const {store,close}=fixture();
+  try {
+    const seed=store.db.prepare("INSERT INTO records(table_name,record_id,data) VALUES ('orders',?,?)");
+    const base={order_no:'#9039',customer_info:'buyer@example.com',order_date:'2026-11-18',product_name:'障碍通道',current_step:'production'};
+    for(const id of ['one','two','three'])seed.run(id,JSON.stringify({...base,id}));
+    store.put('order_events',{id:'event-one',order_id:'one',step_key:'production'});
+    store.put('order_events',{id:'event-two',order_id:'two',step_key:'production'});
+    store.put('order_images',{id:'image-two',order_id:'two',object_path:'two/product-image-example.jpg'});
+    store.db.prepare('INSERT INTO finance_order_costs VALUES(?,?,?)').run('three','150','20');
+    assert.throws(()=>store.archiveDuplicateOrderCopies('#9039',['one','three']),/核对清单不一致/);
+    assert.equal(store.all('orders').filter(row=>!row.deleted_at).length,3);
+    assert.deepEqual(store.archiveDuplicateOrderCopies('#9039',['one','two','three']),{archived:2,retained:'two'});
+    const rows=store.all('orders');
+    assert.deepEqual(rows.filter(row=>!row.deleted_at).map(row=>row.id),['two']);
+    assert.ok(rows.filter(row=>row.deleted_at).every(row=>row.duplicate_of==='two'));
+    assert.equal(store.all('order_events').find(row=>row.id==='event-one').order_id,'one');
+    assert.equal(store.all('order_images')[0].order_id,'two');
+    assert.deepEqual({...store.db.prepare('SELECT product_cost,blower_cost FROM finance_order_costs WHERE order_id=?').get('two')},{product_cost:'150',blower_cost:'20'});
+    assert.deepEqual(store.archiveDuplicateOrderCopies('#9039',['one','two','three']),{archived:0});
+  } finally {close()}
+});
+
 test('账号、密码和刷新会话保存在腾讯云本地数据库', () => {
   const { store, close } = fixture();
   try {

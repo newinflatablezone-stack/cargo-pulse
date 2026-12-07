@@ -345,7 +345,7 @@ function parseWeeklyStoredNumber(value, integer, label) {
   return text.includes('.') ? text.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '') : text;
 }
 
-const ORDER_MONEY_FIELDS = ['order_total_usd', 'freight_cost', 'shopify_order_total', 'shopify_order_currency'];
+const ORDER_MONEY_FIELDS = ['order_total_usd', 'freight_cost', 'shopify_order_total', 'shopify_order_currency', 'shopify_order_partially_refunded'];
 
 function requiredOrderAmount(value, label) {
   const amount = parseWeeklyStoredNumber(value, false, label);
@@ -354,18 +354,37 @@ function requiredOrderAmount(value, label) {
 }
 
 export function shopifyOrderMoney(order) {
-  const prices = order?.currentTotalPriceSet;
+  const partialRefund = order?.displayFinancialStatus === 'PARTIALLY_REFUNDED';
+  const prices = partialRefund ? order.netPaymentSet : order?.currentTotalPriceSet;
   const amounts = [prices?.shopMoney, prices?.presentmentMoney].filter(money =>
     /^[A-Z]{3}$/.test(money?.currencyCode || '') &&
     typeof money?.amount === 'string' && money.amount.length <= 16 && WEEKLY_NUMBER.test(money.amount));
   const usd = amounts.find(money => money.currencyCode === 'USD');
-  const original = usd || amounts[1] || amounts[0];
+  const yuan = partialRefund && amounts.find(money => money.currencyCode === 'CNY');
+  const original = usd || yuan || amounts[1] || amounts[0];
   if (!original) return {};
+  const usdAmount = usd?.amount ?? (yuan ? (Number(yuan.amount) / 6.7).toFixed(2) : null);
   return {
     shopify_order_total: parseWeeklyStoredNumber(original.amount, false, 'Shopify 订单总金额'),
     shopify_order_currency: original.currencyCode,
-    ...(usd ? { order_total_usd: parseWeeklyStoredNumber(usd.amount, false, '订单总金额') } : {})
+    shopify_order_partially_refunded: partialRefund,
+    ...(usdAmount && usdAmount.length <= 16 ? { order_total_usd: parseWeeklyStoredNumber(usdAmount, false, '订单总金额') } : {})
   };
+}
+
+function storedShopifyOrderId(order) {
+  const known = String(order.shopify_order_id || '');
+  return /^\d+$/.test(known) ? 'gid://shopify/Order/'+known : (known || order.id);
+}
+
+function legacyShopifyOrderMatches(order, source) {
+  const id = source?.id;
+  const number = orderNumberKey(source?.name);
+  const email = String(source?.email || '').trim().toLowerCase();
+  return !order.deleted_at && /^gid:\/\/shopify\/Order\/\d+$/.test(id || '') &&
+    /^\d+$/.test(number) && orderNumberKey(order.order_no) === number &&
+    !order.shopify_order_id && !/^gid:\/\/shopify\/Order\/\d+$/.test(order.id || '') &&
+    Boolean(email && extractCustomerContacts(order.customer_info).emails.includes(email));
 }
 
 const now = () => new Date().toISOString();
@@ -1058,7 +1077,7 @@ export class TencentDataStore {
 
   shopifyIdsToCheckForRefunds() {
     const ids = [
-      ...this.all('orders').filter(row => !row.deleted_at).map(row => row.shopify_order_id || row.id),
+      ...this.all('orders').filter(row => !row.deleted_at).map(storedShopifyOrderId),
       ...this.all('shopify_order_intake').filter(row => !row.submitted_at).map(row => row.id)
     ];
     return new Set(ids.filter(id => /^gid:\/\/shopify\/Order\/\d+$/.test(id || '')));
@@ -1066,7 +1085,7 @@ export class TencentDataStore {
 
   shopifyLegacyNumbersToCheckForRefunds() {
     return new Set(this.all('orders').filter(order=>!order.deleted_at &&
-      !/^gid:\/\/shopify\/Order\/\d+$/.test(order.shopify_order_id || order.id || '') &&
+      !order.shopify_order_id && !/^gid:\/\/shopify\/Order\/\d+$/.test(order.id || '') &&
       extractCustomerContacts(order.customer_info).emails.length
     ).map(order=>orderNumberKey(order.order_no)).filter(number=>/^\d+$/.test(number)));
   }
@@ -1096,8 +1115,6 @@ export class TencentDataStore {
     if (source?.displayFinancialStatus !== 'REFUNDED' || !/^gid:\/\/shopify\/Order\/\d+$/.test(id || '')) return 0;
     const dismissal = 'dismissed-shopify-order:' + id;
     if (!matchLegacy && this.meta(dismissal) === 'fully_refunded') return 0;
-    const number = orderNumberKey(source.name);
-    const email = String(source.email||'').trim().toLowerCase();
     const timestamp = now();
     let archived = 0;
     this.db.exec('begin immediate');
@@ -1105,11 +1122,8 @@ export class TencentDataStore {
       this.setMeta(dismissal, 'fully_refunded');
       for (const order of this.all('orders')) {
         if (order.shopify_fully_refunded_at) continue;
-        const localId = order.shopify_order_id || order.id;
-        const legacyMatch = matchLegacy && !order.deleted_at && /^\d+$/.test(number) && orderNumberKey(order.order_no)===number &&
-          (!order.shopify_order_id || String(order.shopify_order_id)===id.split('/').at(-1)) &&
-          !/^gid:\/\/shopify\/Order\/\d+$/.test(localId||'') &&
-          email && extractCustomerContacts(order.customer_info).emails.includes(email);
+        const localId = storedShopifyOrderId(order);
+        const legacyMatch = matchLegacy && legacyShopifyOrderMatches(order, source);
         if (localId!==id && !legacyMatch) continue;
         this.put('orders', {
           ...order, deleted_at: order.deleted_at || timestamp,
@@ -1160,12 +1174,30 @@ export class TencentDataStore {
     });
   }
 
-  syncShopifyOrderMoney(id, money) {
-    if (!id || !money.shopify_order_currency) return;
-    const order = this.all('orders').find(row => !row.deleted_at && (row.shopify_order_id || row.id) === id);
-    if (!order || present(order.order_total_usd)) return;
-    if (Object.keys(money).every(key => order[key] === money[key])) return;
-    this.put('orders', { ...order, ...money });
+  syncShopifyOrderMoney(source, money, { matchLegacy = false } = {}) {
+    const id = source?.id;
+    if (!id || !money.shopify_order_currency || source.displayFinancialStatus === 'REFUNDED') return false;
+    const active = this.all('orders').filter(row => !row.deleted_at);
+    let order = active.find(row => storedShopifyOrderId(row) === id);
+    if (!order && matchLegacy) {
+      const matches = active.filter(row => legacyShopifyOrderMatches(row, source));
+      if (matches.length === 1) order = matches[0];
+    }
+    if (!order) return false;
+    const { order_total_usd: usd, ...sourceAmounts } = money;
+    const fields = { ...sourceAmounts, shopify_order_id: id };
+    const sourceChanged = Object.entries(sourceAmounts).some(([key, value]) => order[key] !== value);
+    if (money.shopify_order_partially_refunded) {
+      if (usd != null) fields.order_total_usd = usd;
+      // A manually converted net amount belongs to one specific refund snapshot.
+      else if (sourceChanged) fields.order_total_usd = null;
+    } else if (usd != null && (!present(order.order_total_usd) ||
+        (order.shopify_order_currency === 'USD' && order.order_total_usd === order.shopify_order_total))) {
+      fields.order_total_usd = usd;
+    }
+    if (Object.entries(fields).every(([key, value]) => order[key] === value)) return false;
+    this.put('orders', { ...order, ...fields });
+    return true;
   }
 
   shopifyDraft(row, timestamp = now()) {
@@ -1192,6 +1224,7 @@ export class TencentDataStore {
       ...(row.shopify_order_currency ? {
         shopify_order_currency: row.shopify_order_currency,
         shopify_order_total: row.shopify_order_total,
+        shopify_order_partially_refunded: row.shopify_order_partially_refunded,
         ...(present(row.order_total_usd) ? { order_total_usd: row.order_total_usd } : {})
       } : {}),
       destination_country: country.mainstream ? country.canonical : '',
@@ -1234,6 +1267,7 @@ export class TencentDataStore {
     if (!present(next.order_total_usd) && draft.shopify_order_currency) {
       next.shopify_order_currency = draft.shopify_order_currency;
       next.shopify_order_total = draft.shopify_order_total;
+      next.shopify_order_partially_refunded = draft.shopify_order_partially_refunded;
       if (present(draft.order_total_usd)) next.order_total_usd = draft.order_total_usd;
     }
     return next;

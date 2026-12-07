@@ -3,7 +3,7 @@ import { isIP } from 'node:net';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { dirname, extname, join, normalize } from 'node:path';
-import { TencentDataStore, TABLES, isPublicRequest, lookupCustomerTracking, shopifyLineSummary, shopifyVariantChoices, shopifyGraphqlErrorDetail, shopifyCustomerInfo, SHOPIFY_IMPORT_START, SHOPIFY_EXPLICIT_ORDER_NUMBERS, shopifySyncEligible, shopifyExtraCostLine, shopifyOrderMoney } from './tencent-data-core.mjs';
+import { TencentDataStore, TABLES, isPublicRequest, lookupCustomerTracking, shopifyLineSummary, shopifyVariantChoices, shopifyGraphqlErrorDetail, shopifyCustomerInfo, SHOPIFY_IMPORT_START, SHOPIFY_EXPLICIT_ORDER_NUMBERS, shopifySyncEligible, shopifyExtraCostLine, shopifyOrderMoney, beijingOrderDate } from './tencent-data-core.mjs';
 
 const PORT = Number(process.env.PORT || 8788);
 const DATA_DIR = process.env.CARGO_PULSE_DATA_DIR || '/var/lib/cargo-pulse/data';
@@ -614,6 +614,7 @@ const orderQuery = `query ImportOrders($query: String!, $after: String) {
     nodes {
       id name createdAt requiresShipping displayFinancialStatus note email phone
       currentTotalPriceSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
+      netPaymentSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
       customAttributes { key value }
       shippingAddress { name firstName lastName phone address1 address2 city province zip country }
       shippingLines(first: 10) { nodes { title code } }
@@ -629,12 +630,23 @@ const refundStatusQuery = `query ImportedOrderRefundStatus($ids: [ID!]!) {
     ... on Order {
       id displayFinancialStatus
       currentTotalPriceSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
+      netPaymentSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
     }
   }
 }`;
 const legacyRefundQuery = `query ConfirmRefundedOrders($query: String!, $after: String) {
   orders(first: 50, after: $after, query: $query) {
     nodes { id name displayFinancialStatus email }
+    pageInfo { hasNextPage endCursor }
+  }
+}`;
+const legacyAmountQuery = `query ReconcileHistoricalOrderAmounts($query: String!, $after: String) {
+  orders(first: 50, after: $after, query: $query) {
+    nodes {
+      id name email displayFinancialStatus
+      currentTotalPriceSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
+      netPaymentSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
+    }
     pageInfo { hasNextPage endCursor }
   }
 }`;
@@ -715,6 +727,12 @@ function startShopifySync(store, env = process.env) {
     });
     if (!response.ok) throw Error('Shopify HTTP '+response.status);
     const result = await response.json();
+    if (document === refundStatusQuery && Array.isArray(result.data?.nodes) &&
+        result.errors?.length && result.errors.every(error => error.path?.[0] === 'nodes' && Number.isInteger(error.path[1]))) {
+      const failed = new Set(result.errors.map(error => error.path[1]));
+      console.warn('Shopify 部分历史订单暂无法读取：'+failed.size+' 单');
+      return { nodes: result.data.nodes.filter((_node, index) => !failed.has(index)) };
+    }
     if (result.errors?.length || !result.data) {
       const detail = shopifyGraphqlErrorDetail(result.errors);
       throw Error(detail ? `Shopify 未返回完整订单数据，请检查应用权限：${detail}` : 'Shopify 未返回完整订单数据，请检查应用权限');
@@ -725,7 +743,7 @@ function startShopifySync(store, env = process.env) {
     if(running)return;
     running=true;
     try {
-      let changed = 0, archived = 0;
+      let changed = 0, archived = 0, amountUpdates = 0;
       const unchecked = store.shopifyIdsToCheckForRefunds();
       async function importSearch(search) {
         let after = null;
@@ -738,7 +756,7 @@ function startShopifySync(store, env = process.env) {
               continue;
             }
             const money = shopifyOrderMoney(order);
-            store.syncShopifyOrderMoney(order.id, money);
+            if (store.syncShopifyOrderMoney(order, money)) amountUpdates++;
             if(!shopifySyncEligible(order)||!store.shopifyOrderNeedsRefresh(order.name, order.id, true))continue;
             let connection=order.lineItems;
             const items=[...connection.nodes];
@@ -766,7 +784,7 @@ function startShopifySync(store, env = process.env) {
           const { nodes } = await query(refundStatusQuery, { ids: ids.slice(offset, offset + 50) });
           for (const order of nodes) {
             if (order?.displayFinancialStatus === 'REFUNDED') archived += store.archiveFullyRefundedShopifyOrder(order);
-            else if (order) store.syncShopifyOrderMoney(order.id, shopifyOrderMoney(order));
+            else if (order && store.syncShopifyOrderMoney(order, shopifyOrderMoney(order))) amountUpdates++;
           }
         } catch (error) {
           console.warn('Shopify 历史订单退款状态读取失败', error.message);
@@ -788,8 +806,37 @@ function startShopifySync(store, env = process.env) {
           console.warn('Shopify 未关联旧订单退款状态读取失败',error.message);
         }
       }
+      const day = beijingOrderDate();
+      const reconciliationKey = 'shopify-order-legacy-money-day';
+      if (store.meta(reconciliationKey) !== day) {
+        try {
+          const numbers = [...store.shopifyLegacyNumbersToCheckForRefunds()];
+          for (let offset = 0; offset < numbers.length; offset += 25) {
+            const batch = new Set(numbers.slice(offset, offset + 25));
+            const search = [...batch].map(number => 'name:"#'+number+'"').join(' OR ');
+            let after = null;
+            do {
+              const { orders } = await query(legacyAmountQuery, { query: search, after });
+              for (const order of orders.nodes) {
+                const number = String(order.name || '').trim().replace(/^#\s*/, '');
+                if (!batch.has(number)) continue;
+                if (order.displayFinancialStatus === 'REFUNDED') {
+                  archived += store.archiveFullyRefundedShopifyOrder(order, { matchLegacy: true });
+                } else if (store.syncShopifyOrderMoney(order, shopifyOrderMoney(order), { matchLegacy: true })) {
+                  amountUpdates++;
+                }
+              }
+              after = orders.pageInfo.hasNextPage ? orders.pageInfo.endCursor : null;
+            } while (after);
+          }
+          store.setMeta(reconciliationKey, day);
+        } catch (error) {
+          console.warn('Shopify 历史订单金额核对失败', error.message);
+        }
+      }
       if(changed) console.log('Shopify 自北京时间 2026-11-21 00:00 起、以及指定的 9050，系统中尚未建档的订单已写入待业务员认领下单：'+changed+' 单');
       if(archived) console.log('Shopify 全额退款订单移入回收站：'+archived+' 单');
+      if (amountUpdates) console.log('Shopify 已有订单金额核对更新：'+amountUpdates+' 单');
     }catch(error){console.warn('Shopify 自动导入失败',error.message);}
     finally{running=false;}
   }

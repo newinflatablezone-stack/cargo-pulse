@@ -1375,19 +1375,33 @@ export class TencentDataStore {
     fail('不支持的财务操作');
   }
 
+  orderProfitRate(order) {
+    if (!present(order.freight_cost) || !present(order.order_total_usd)) return null;
+    const items = Array.isArray(order.products) ? order.products.filter(Boolean) : [];
+    const {total_cost} = this.financeCostRows(order,items.length?items:[order]);
+    if (total_cost===null) return null;
+    const [cost,freight,total]=[total_cost,order.freight_cost,order.order_total_usd].map(Number);
+    if (![cost,freight,total].every(Number.isFinite) || total<=0) return null;
+    return (cost + freight) / (total * 6.5) * 0.95;
+  }
+
   orderFinancials(userId, input = {}) {
     const fail = (message, status) => { throw Object.assign(Error(message), { status }); };
     const actor = this.profile(userId);
     if (!actor || actor.disabled_at || actor.role === 'finance') fail('没有权限', 403);
+    if (input.action==='profits') {
+      if (!this.isSupervisor(userId)) fail('没有权限',403);
+      if (!Array.isArray(input.ids) || input.ids.length>100 ||
+          input.ids.some(id=>typeof id!=='string' || !id || id.length>120)) fail('订单列表无效',400);
+      const ids=new Set(input.ids);
+      const rates=this.all('orders').filter(order=>ids.has(order.id) && !order.deleted_at && this.canReadOrder(userId,order))
+        .map(order=>[order.id,this.orderProfitRate(order)]);
+      return {rates:Object.fromEntries(rates)};
+    }
     const order = this.all('orders').find(row => row.id === input.id && !row.deleted_at);
     if (!order || !this.canReadOrder(userId, order)) fail('订单不存在', 404);
     if (input.action === 'profit' && this.isSupervisor(userId)) {
-      const items = Array.isArray(order.products) ? order.products.filter(Boolean) : [];
-      const {total_cost} = this.financeCostRows(order,items.length?items:[order]);
-      const amounts = [total_cost, order.freight_cost, order.order_total_usd];
-      if (!amounts.every(present)) return { profit_rate: null };
-      const [cost, freight, total] = amounts.map(Number);
-      return { profit_rate: total > 0 ? (cost + freight) / (total * 6.5) * 0.95 : null };
+      return {profit_rate:this.orderProfitRate(order)};
     }
     if (this.isFollower(userId) && input.action==='shipping_form') return {...equipmentDetails(order),freight_cost:order.freight_cost??null};
     if (this.isFollower(userId) && !this.isSupervisor(userId)) {

@@ -714,7 +714,7 @@ function orderListAmountRow(order){
  const amount=order[field];
  const equipment=freight&&order.equipment_available;
  const summary=equipment?equipmentSummary(order.equipment_summary):'';
- return `<div class="order-list-amount">${amount!=null&&amount!==''?filledOrderListAmount(field,amount):
+ return `<div class="order-list-amount${freight?' order-list-freight':''}">${amount!=null&&amount!==''?filledOrderListAmount(field,amount):
   `<form data-fill-order-amount="${field}">${freight?orderMoneyInput(field,ORDER_LIST_AMOUNT_LABELS[field],null):salesOrderAmountField(order,true,true)+'<button class="secondary" type="submit">保存</button>'}</form>`}<p role="status"></p>
   ${equipment?`<div class="order-list-equipment"><span>气泵／风机</span>
     <button class="secondary" type="button" data-order-equipment title="${esc(summary||'填写气泵／风机')}" aria-label="编辑气泵／风机">${esc(summary)}</button>

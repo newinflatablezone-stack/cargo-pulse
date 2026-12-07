@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
-import { TencentDataStore, shopifyLineSummary, shopifyShippingChoice, shopifyBlowerChoice, shopifyVariantChoices, shopifyGraphqlErrorDetail, shopifyCustomerInfo, lookupCustomerTracking, SHOPIFY_IMPORT_START, SHOPIFY_EXPLICIT_ORDER_NUMBERS, shopifySyncEligible, shopifyExtraCostLine, normalizeBlowerChoice, beijingOrderDate } from '../server/tencent-data-core.mjs';
+import { TencentDataStore, shopifyLineSummary, shopifyShippingChoice, shopifyBlowerChoice, shopifyVariantChoices, shopifyGraphqlErrorDetail, shopifyCustomerInfo, lookupCustomerTracking, SHOPIFY_IMPORT_START, SHOPIFY_EXPLICIT_ORDER_NUMBERS, shopifySyncEligible, shopifyExtraCostLine, normalizeBlowerChoice, beijingOrderDate, shopifyOrderMoney } from '../server/tencent-data-core.mjs';
 import { overallDeadline } from '../workflow.js';
 
 function fixture(t) {
@@ -133,14 +133,18 @@ test('the sync skips full refunds, archives existing Shopify orders, and keeps p
   const base = 'gid://shopify/Order/';
   const fee = { name: 'Extra Cost for this obstacle course to ship by express', quantity: 1 };
   const current = { id: base + '9051', name: '#9051', requiresShipping: true, displayFinancialStatus: 'PARTIALLY_REFUNDED', createdAt: SHOPIFY_IMPORT_START,
+    currentTotalPriceSet: { shopMoney:{amount:'670.00',currencyCode:'CNY'}, presentmentMoney:{amount:'100.00',currencyCode:'USD'} },
     lineItems: { nodes: [fee, { name: '产品 with no extra cost', quantity: 2 }], pageInfo: { hasNextPage: false } } };
   const feeOnly = { ...current, id:base+'9089', name:'#9089', lineItems:{nodes:[fee],pageInfo:{hasNextPage:false}} };
   const freshFull = { id: base + '9052', name: '#9052', requiresShipping: true, displayFinancialStatus: 'REFUNDED', createdAt: SHOPIFY_IMPORT_START };
   const legacy = { id: base + '9040', displayFinancialStatus: 'REFUNDED' };
+  const historical = { id: base + '9030', displayFinancialStatus: 'PAID',
+    currentTotalPriceSet: { shopMoney:{amount:'815.45',currencyCode:'USD'} } };
   const unlinked = {id:base+'9044',name:'#9044',email:'Buyer@example.com',displayFinancialStatus:'REFUNDED'};
   const unlinkedPartial = {id:base+'9043',name:'#9043',email:unlinked.email,displayFinancialStatus:'PARTIALLY_REFUNDED'};
   const oldLocal = store.importShopifyOrder({ id: legacy.id, order_no: '#9040', product_name: '旧订单', quantity: 1 });
   store.put('orders', { ...oldLocal, current_step: 'production' });
+  store.put('orders', { id: 'historical-without-amount', shopify_order_id: historical.id, order_no: '#9030', current_step:'production' });
   store.put('orders', { id: 'manual-same-number', order_no: '#9052', current_step: 'production' });
   store.put('orders', {id:'unlinked-full',order_no:'#9044',current_step:'rendering',customer_info:'buyer@example.com'});
   store.put('orders', {id:'unlinked-partial',order_no:'#9043',current_step:'production',customer_info:'buyer@example.com'});
@@ -152,7 +156,7 @@ test('the sync skips full refunds, archives existing Shopify orders, and keeps p
   const calls = [];
   let tick;
   runInNewContext(worker + "\nstartShopifySync(store,{SHOPIFY_ORDER_SHOP:'example.myshopify.com',SHOPIFY_ORDER_TOKEN:'test-only'});", {
-    store, AbortSignal, SHOPIFY_IMPORT_START, SHOPIFY_EXPLICIT_ORDER_NUMBERS, shopifySyncEligible, shopifyLineSummary, shopifyVariantChoices, shopifyExtraCostLine,
+    store, AbortSignal, SHOPIFY_IMPORT_START, SHOPIFY_EXPLICIT_ORDER_NUMBERS, shopifySyncEligible, shopifyLineSummary, shopifyVariantChoices, shopifyExtraCostLine, shopifyOrderMoney,
     shopifyGraphqlErrorDetail, shopifyCustomerInfo, console: { log() {}, warn(...args) { throw Error(args.join(' ')); } },
     setInterval(callback, interval) { assert.equal(interval, 5 * 60 * 1000); tick = callback; return { unref() {} }; },
     async fetch(_url, request) {
@@ -160,7 +164,7 @@ test('the sync skips full refunds, archives existing Shopify orders, and keeps p
       calls.push({ query, variables });
       const orderNodes=variables.query?.startsWith('created_at:')?[current,freshFull,feeOnly]:
         variables.query==='financial_status:refunded'?[unlinked,unlinkedPartial]:[];
-      const data = query.includes('ImportedOrderRefundStatus') ? { nodes: [legacy, null] } : {
+      const data = query.includes('ImportedOrderRefundStatus') ? { nodes: [legacy, historical, null] } : {
         orders: { nodes:orderNodes, pageInfo: { hasNextPage: false } }
       };
       return { ok: true, json: async () => ({ data }) };
@@ -173,6 +177,11 @@ test('the sync skips full refunds, archives existing Shopify orders, and keeps p
   assert.equal(partial.current_step, 'sales_supplement');
   assert.equal(Boolean(partial.deleted_at), false);
   assert.equal(partial.quantity,2);
+  assert.equal(partial.order_total_usd,'100');
+  assert.equal(byId('historical-without-amount').order_total_usd,'815.45');
+  store.put('orders',{...partial,order_total_usd:'120'});
+  await tick();
+  assert.equal(byId(partial.id).order_total_usd,'120');
   assert.deepEqual(partial.products.map(row=>row.product_name),['产品 with no extra cost']);
   assert.equal(rows().some(row=>row.shopify_order_id===feeOnly.id),false);
   assert.equal(rows().some(row => row.shopify_order_id === freshFull.id), false);
@@ -186,7 +195,7 @@ test('the sync skips full refunds, archives existing Shopify orders, and keeps p
   assert.equal(store.shopifyOrderNeedsRefresh(unlinked.name,unlinked.id,true),false);
   assert.ok(store.all('shopify_order_intake').find(row => row.id === freshFull.id).submitted_at);
   assert.equal(store.shopifyOrderNeedsRefresh('#9052', freshFull.id, true), false);
-  assert.deepEqual(calls.find(call => call.query.includes('ImportedOrderRefundStatus')).variables.ids, [legacy.id]);
+  assert.deepEqual(calls.find(call => call.query.includes('ImportedOrderRefundStatus')).variables.ids, [legacy.id, historical.id]);
 
   current.displayFinancialStatus = 'REFUNDED';
   current.requiresShipping = false;
@@ -378,10 +387,10 @@ test('salesperson 下单 then merchandiser 创建订单 follows the normal order
     id: 'gid://shopify/Order/9053', order_no: '#9053', order_date: '2026-11-22', product_name: 'Arch', quantity: 2,
     image_urls: ['https://cdn.shopify.com/a.jpg'], customer_info: 'Ada', shipping_mode: 'domestic_express', blower: '气泵'
   });
-  assert.throws(() => store.shopifyHandoff(follower.id, { action: 'place', id: imported.id, ...placeFields }), error => error.status === 403);
-  assert.throws(() => store.shopifyHandoff(business.id, { action: 'place', id: imported.id, ...placeFields, abnormal_note: '' }), error => error.status === 400);
+  assert.throws(() => store.shopifyHandoff(follower.id, { action: 'place', order_total_usd:'100', id: imported.id, ...placeFields }), error => error.status === 403);
+  assert.throws(() => store.shopifyHandoff(business.id, { action: 'place', order_total_usd:'100', id: imported.id, ...placeFields, abnormal_note: '' }), error => error.status === 400);
   assert.equal(store.all('orders').find(row => row.id === imported.id).current_step, 'sales_supplement');
-  store.shopifyHandoff(business.id, { action: 'place', id: imported.id, ...placeFields });
+  store.shopifyHandoff(business.id, { action: 'place', order_total_usd:'100', id: imported.id, ...placeFields });
   const placed = store.all('orders').find(row => row.id === imported.id);
   assert.equal(placed.current_step, 'follower_create');
   assert.equal(placed.business_id, other.id);
@@ -439,11 +448,11 @@ test('salesperson can add a product image without pasting a URL, and old blower 
   const url = new URL('http://local/rest/v1/order_images');
   store.mutate('order_images', 'POST', url, { order_id: order.id, object_path: path, file_name: '产品图片' }, business.id);
   assert.throws(() => store.mutate('order_images', 'POST', url, { order_id: order.id, object_path: order.id + '/delivery-proof-photo.jpg', file_name: '签收证明' }, business.id), error => error.status === 403);
-  const placed = store.shopifyHandoff(business.id, { action: 'place', id: order.id, order_no: '#9088', product_name: '照片', quantity: 1, business_name: 'Demi', shipping_mode: 'other', blower: '不包气泵', customer_info: 'Ada\n1 Main St, Austin, TX 78701\nada@example.com\n+1 5551234567', abnormal_note: '备注' });
+  const placed = store.shopifyHandoff(business.id, { action: 'place', order_total_usd:'100', id: order.id, order_no: '#9088', product_name: '照片', quantity: 1, business_name: 'Demi', shipping_mode: 'other', blower: '不包气泵', customer_info: 'Ada\n1 Main St, Austin, TX 78701\nada@example.com\n+1 5551234567', abnormal_note: '备注' });
   assert.equal(store.all('orders').find(row => row.id === placed.id).blower, '不包气泵');
   const legacy = store.importShopifyOrder({ id: 'gid://shopify/Order/old', order_no: '#9089', product_name: 'Old', quantity: 1, image_urls: ['https://cdn.shopify.com/old.jpg'], blower: '风机' });
   assert.equal(legacy.blower, '包风机');
-  store.shopifyHandoff(business.id, { action: 'place', id: legacy.id, order_no: '#9089', product_name: '旧品', quantity: 1, business_name: 'Demi', shipping_mode: 'domestic_sea', blower: '气泵', customer_info: 'Ada\n1 Main St, Austin, TX 78701\nada@example.com\n+1 5551234567', abnormal_note: '备注', image_urls: 'https://cdn.shopify.com/old.jpg' });
+  store.shopifyHandoff(business.id, { action: 'place', order_total_usd:'100', id: legacy.id, order_no: '#9089', product_name: '旧品', quantity: 1, business_name: 'Demi', shipping_mode: 'domestic_sea', blower: '气泵', customer_info: 'Ada\n1 Main St, Austin, TX 78701\nada@example.com\n+1 5551234567', abnormal_note: '备注', image_urls: 'https://cdn.shopify.com/old.jpg' });
   assert.equal(store.all('orders').find(row => row.id === legacy.id).blower, '包气泵');
 });
 
@@ -485,7 +494,7 @@ test('Shopify product lines require complete Chinese product details and retain 
     {product_name:'城堡',quantity:2,image_urls:[first]}, {product_name:'拱门',image_urls:[second]}
   ]});
   assert.deepEqual(imported.products.map(row=>row.image_urls),[[first],[second]]);
-  const place=products=>store.shopifyHandoff(business.id,{action:'place',id:imported.id,business_name:'Demi',products});
+  const place=products=>store.shopifyHandoff(business.id,{action: 'place', order_total_usd:'100',id:imported.id,business_name:'Demi',products});
   assert.throws(()=>place(imported.products),/请补齐/);
   const filled={product_name:'城堡',quantity:2,size:'3 米',requirements:'红色',blower:'包风机',image_urls:[]};
   for (const key of ['size','quantity','requirements','blower']) {

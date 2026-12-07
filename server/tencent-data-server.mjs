@@ -3,7 +3,7 @@ import { isIP } from 'node:net';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { dirname, extname, join, normalize } from 'node:path';
-import { TencentDataStore, TABLES, isPublicRequest, lookupCustomerTracking, shopifyLineSummary, shopifyVariantChoices, shopifyGraphqlErrorDetail, shopifyCustomerInfo, SHOPIFY_IMPORT_START, SHOPIFY_EXPLICIT_ORDER_NUMBERS, shopifySyncEligible, shopifyExtraCostLine } from './tencent-data-core.mjs';
+import { TencentDataStore, TABLES, isPublicRequest, lookupCustomerTracking, shopifyLineSummary, shopifyVariantChoices, shopifyGraphqlErrorDetail, shopifyCustomerInfo, SHOPIFY_IMPORT_START, SHOPIFY_EXPLICIT_ORDER_NUMBERS, shopifySyncEligible, shopifyExtraCostLine, shopifyOrderMoney } from './tencent-data-core.mjs';
 
 const PORT = Number(process.env.PORT || 8788);
 const DATA_DIR = process.env.CARGO_PULSE_DATA_DIR || '/var/lib/cargo-pulse/data';
@@ -280,6 +280,10 @@ async function rpc(req, res, name, body, user) {
     return send(res, 200, lookupCustomerTracking(store, typeof body?.p_email === 'string' ? body.p_email : ''));
   }
   if (!user) throw Object.assign(Error('请先登录'), { status: 401 });
+  if (name === 'order_financials') {
+    if (req.method !== 'POST') throw Object.assign(Error('请使用 POST 请求'), { status: 405 });
+    return send(res, 200, store.orderFinancials(user.id, body));
+  }
   if (name === 'finance_orders' || name === 'create_finance_account') {
     if (req.method !== 'POST') throw Object.assign(Error('请使用 POST 请求'), {status:405});
     return send(res,200,name==='finance_orders'?store.financeOrders(user.id,body):store.createFinanceAccount(user.id,body));
@@ -609,6 +613,7 @@ const orderQuery = `query ImportOrders($query: String!, $after: String) {
     pageInfo { hasNextPage endCursor }
     nodes {
       id name createdAt requiresShipping displayFinancialStatus note email phone
+      currentTotalPriceSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
       customAttributes { key value }
       shippingAddress { name firstName lastName phone address1 address2 city province zip country }
       shippingLines(first: 10) { nodes { title code } }
@@ -621,7 +626,10 @@ const orderQuery = `query ImportOrders($query: String!, $after: String) {
 }`;
 const refundStatusQuery = `query ImportedOrderRefundStatus($ids: [ID!]!) {
   nodes(ids: $ids) {
-    ... on Order { id displayFinancialStatus }
+    ... on Order {
+      id displayFinancialStatus
+      currentTotalPriceSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
+    }
   }
 }`;
 const legacyRefundQuery = `query ConfirmRefundedOrders($query: String!, $after: String) {
@@ -639,7 +647,7 @@ const lineQuery = `query ImportOrderItems($id: ID!, $after: String) {
   }
 }`;
 
-function mapShopifyOrder(order, items) {
+function mapShopifyOrder(order, items, money) {
   const attributes = [...(order.customAttributes || []), ...items.flatMap(item => item.customAttributes || [])];
   const choices = shopifyVariantChoices(order, items);
   const dimensions = /\d+(?:\.\d+)?\s*(?:cm|mm|m|ft|in|米|英尺)?\s*[×xX*]\s*\d+(?:\.\d+)?(?:\s*(?:cm|mm|m|ft|in|米|英尺)?\s*[×xX*]\s*\d+(?:\.\d+)?)?\s*(?:cm|mm|m|ft|in|米|英尺)?/gi;
@@ -650,6 +658,7 @@ function mapShopifyOrder(order, items) {
   const note = order.note || '';
   return {
     id: order.id, order_no: String(order.name || '').trim(),
+    ...money,
     displayFinancialStatus: order.displayFinancialStatus,
     order_date: new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Singapore',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(order.createdAt)),
     product_name: summary.product_name, quantity: summary.quantity,
@@ -728,6 +737,8 @@ function startShopifySync(store, env = process.env) {
               archived+=store.archiveFullyRefundedShopifyOrder(order);
               continue;
             }
+            const money = shopifyOrderMoney(order);
+            store.syncShopifyOrderMoney(order.id, money);
             if(!shopifySyncEligible(order)||!store.shopifyOrderNeedsRefresh(order.name, order.id, true))continue;
             let connection=order.lineItems;
             const items=[...connection.nodes];
@@ -738,7 +749,7 @@ function startShopifySync(store, env = process.env) {
             }
             const productItems=items.filter(item=>!shopifyExtraCostLine(item.name));
             if(items.length&&!productItems.length)continue;
-            if(store.importShopifyOrder(mapShopifyOrder(order,productItems))) changed += 1;
+            if(store.importShopifyOrder(mapShopifyOrder(order,productItems,money))) changed += 1;
           }
           after=orders.pageInfo.hasNextPage?orders.pageInfo.endCursor:null;
         }while(after);
@@ -753,7 +764,10 @@ function startShopifySync(store, env = process.env) {
       for (let offset = 0; offset < ids.length; offset += 50) {
         try {
           const { nodes } = await query(refundStatusQuery, { ids: ids.slice(offset, offset + 50) });
-          for (const order of nodes) archived += store.archiveFullyRefundedShopifyOrder(order);
+          for (const order of nodes) {
+            if (order?.displayFinancialStatus === 'REFUNDED') archived += store.archiveFullyRefundedShopifyOrder(order);
+            else if (order) store.syncShopifyOrderMoney(order.id, shopifyOrderMoney(order));
+          }
         } catch (error) {
           console.warn('Shopify 历史订单退款状态读取失败', error.message);
         }

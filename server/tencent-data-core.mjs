@@ -345,6 +345,29 @@ function parseWeeklyStoredNumber(value, integer, label) {
   return text.includes('.') ? text.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '') : text;
 }
 
+const ORDER_MONEY_FIELDS = ['order_total_usd', 'freight_cost', 'shopify_order_total', 'shopify_order_currency'];
+
+function requiredOrderAmount(value, label) {
+  const amount = parseWeeklyStoredNumber(value, false, label);
+  if (amount === null) throw Object.assign(Error(`请填写${label}`), { status: 400 });
+  return amount;
+}
+
+export function shopifyOrderMoney(order) {
+  const prices = order?.currentTotalPriceSet;
+  const amounts = [prices?.shopMoney, prices?.presentmentMoney].filter(money =>
+    /^[A-Z]{3}$/.test(money?.currencyCode || '') &&
+    typeof money?.amount === 'string' && money.amount.length <= 16 && WEEKLY_NUMBER.test(money.amount));
+  const usd = amounts.find(money => money.currencyCode === 'USD');
+  const original = usd || amounts[1] || amounts[0];
+  if (!original) return {};
+  return {
+    shopify_order_total: parseWeeklyStoredNumber(original.amount, false, 'Shopify 订单总金额'),
+    shopify_order_currency: original.currencyCode,
+    ...(usd ? { order_total_usd: parseWeeklyStoredNumber(usd.amount, false, '订单总金额') } : {})
+  };
+}
+
 const now = () => new Date().toISOString();
 const tokenHash = value => createHash('sha256').update(value).digest('hex');
 const json = value => JSON.stringify(value ?? null);
@@ -813,10 +836,21 @@ export class TencentDataStore {
     if (locked || requested) throw Object.assign(Error('请通过订单交接完成这一步'), { status: 403 });
   }
 
+  visibleOrderMoney(order, userId) {
+    const visible = { ...order };
+    delete visible.freight_cost;
+    if (!this.ownsOrder(userId, order) &&
+        !(this.profile(userId)?.role === 'business' && order.current_step === SALES_SUPPLEMENT)) {
+      for (const field of ORDER_MONEY_FIELDS) delete visible[field];
+    }
+    return visible;
+  }
+
   visibleRows(table, userId) {
     const actor = userId && this.profile(userId);
     if (!actor || actor.disabled_at || actor.role==='finance') return [];
-    if (table === 'orders') return this.all(table).filter(order => this.canReadOrder(userId, order));
+    if (table === 'orders') return this.all(table).filter(order => this.canReadOrder(userId, order))
+      .map(order => this.visibleOrderMoney(order, userId));
     if (table === 'profiles') return this.all(table).filter(row => this.isSupervisor(userId) || row.id === userId);
     if (table === 'app_settings') return this.all(table).filter(row => this.isSupervisor(userId) || !String(row.key || '').endsWith('_invite'));
     const related = ['order_events', 'order_images', 'order_factories', 'order_shipments', 'order_shipment_events'];
@@ -941,6 +975,35 @@ export class TencentDataStore {
       return {product_cost,blower_cost};
     }
     fail('不支持的财务操作');
+  }
+
+  orderFinancials(userId, input = {}) {
+    const fail = (message, status) => { throw Object.assign(Error(message), { status }); };
+    const actor = this.profile(userId);
+    if (!actor || actor.disabled_at || actor.role === 'finance') fail('没有权限', 403);
+    const order = this.all('orders').find(row => row.id === input.id && !row.deleted_at);
+    if (!order || !this.canReadOrder(userId, order)) fail('订单不存在', 404);
+    if (input.action === 'profit' && this.isSupervisor(userId)) {
+      const costs = this.db.prepare('SELECT product_cost,blower_cost FROM finance_order_costs WHERE order_id=?').get(order.id);
+      const amounts = [costs?.product_cost, costs?.blower_cost, order.freight_cost, order.order_total_usd];
+      if (!amounts.every(present)) return { profit_rate: null };
+      const [product, blower, freight, total] = amounts.map(Number);
+      return { profit_rate: total > 0 ? (product + blower + freight) / (total * 6.5) * 0.95 : null };
+    }
+    if (this.isFollower(userId) && !this.isSupervisor(userId)) {
+      if (input.action === 'freight') return { freight_cost: order.freight_cost ?? null };
+      if (input.action === 'save_freight') {
+        const freight_cost = requiredOrderAmount(input.freight_cost, '运费');
+        this.put('orders', { ...order, freight_cost });
+        return { freight_cost };
+      }
+    }
+    if (input.action === 'save_total' && this.salespersonCanRevise(order) && this.ownsOrder(userId, order)) {
+      const order_total_usd = requiredOrderAmount(input.order_total_usd, '订单总金额（美元）');
+      this.put('orders', { ...order, order_total_usd });
+      return { order_total_usd };
+    }
+    fail('没有权限', 403);
   }
 
   issueCanCreate(userId, order) {
@@ -1097,6 +1160,14 @@ export class TencentDataStore {
     });
   }
 
+  syncShopifyOrderMoney(id, money) {
+    if (!id || !money.shopify_order_currency) return;
+    const order = this.all('orders').find(row => !row.deleted_at && (row.shopify_order_id || row.id) === id);
+    if (!order || present(order.order_total_usd)) return;
+    if (Object.keys(money).every(key => order[key] === money[key])) return;
+    this.put('orders', { ...order, ...money });
+  }
+
   shopifyDraft(row, timestamp = now()) {
     const quantity = Number(row?.quantity);
     const sourceImages = Array.isArray(row?.shopify_image_urls) ? row.shopify_image_urls : row?.image_urls;
@@ -1118,6 +1189,11 @@ export class TencentDataStore {
       shopify_image_urls: images,
       ...(Array.isArray(row.products) && row.products.length ? {products:row.products} : {}),
       shopify_order_id: String(row?.shopify_order_id || row?.id || '') || null,
+      ...(row.shopify_order_currency ? {
+        shopify_order_currency: row.shopify_order_currency,
+        shopify_order_total: row.shopify_order_total,
+        ...(present(row.order_total_usd) ? { order_total_usd: row.order_total_usd } : {})
+      } : {}),
       destination_country: country.mainstream ? country.canonical : '',
       ...(country.mainstream ? { destination_risk: 'mainstream', destination_risk_acknowledged: false, destination_risk_acknowledged_at: null, destination_risk_acknowledged_by: null } : {}),
       business_id: null,
@@ -1155,6 +1231,11 @@ export class TencentDataStore {
       next.destination_risk_acknowledged_by = null;
     }
     if (!next.shopify_order_id && draft.shopify_order_id) next.shopify_order_id = draft.shopify_order_id;
+    if (!present(next.order_total_usd) && draft.shopify_order_currency) {
+      next.shopify_order_currency = draft.shopify_order_currency;
+      next.shopify_order_total = draft.shopify_order_total;
+      if (present(draft.order_total_usd)) next.order_total_usd = draft.order_total_usd;
+    }
     return next;
   }
 
@@ -1324,6 +1405,9 @@ export class TencentDataStore {
     const draft = {};
     for (const field of ['order_no', 'business_name', 'shipping_mode', 'customer_info']) {
       draft[field] = typeof input[field] === 'string' ? input[field] : '';
+    }
+    if (Object.hasOwn(input, 'order_total_usd')) {
+      draft.order_total_usd = parseWeeklyStoredNumber(input.order_total_usd, false, '订单总金额（美元）');
     }
     draft.products = this.readOrderProducts(order, input, fail, { userId, draft:true });
     const data = json(draft);
@@ -1549,11 +1633,13 @@ export class TencentDataStore {
       fail('请补齐自定义订单号、产品名称、图片、数量、业务员、运输方式、包风机或包气泵、客户信息和订单备注');
     }
     if (this.all('orders').some(row => row.id !== order.id && orderNumberKey(row.order_no) === orderNumberKey(orderNo))) fail('订单号已存在', 409);
+    const order_total_usd = requiredOrderAmount(input.order_total_usd, '订单总金额（美元）');
     const owners = this.businessOwnersForName(businessName);
     const timestamp = now();
     const next = {
       ...order,
       order_no: orderNo,
+      order_total_usd,
       product_name: product,
       quantity,
       size: value('size'),
@@ -1665,6 +1751,7 @@ export class TencentDataStore {
       fail('请补齐订单号、产品名称、图片、数量、业务员、运输方式、包风机或包气泵、客户信息和订单备注');
     }
     if (this.all('orders').some(row => row.id !== order.id && orderNumberKey(row.order_no) === orderNumberKey(orderNo))) fail('订单号已存在', 409);
+    const order_total_usd = requiredOrderAmount(Object.hasOwn(input, 'order_total_usd') ? input.order_total_usd : order.order_total_usd, '订单总金额（美元）');
     const owners = this.businessOwnersForName(businessName);
     const timestamp = now();
     this.db.exec('begin immediate');
@@ -1672,6 +1759,7 @@ export class TencentDataStore {
       const saved = this.put('orders', {
         ...order,
         order_no: orderNo,
+        order_total_usd,
         product_name: product,
         shopify_product_name: importedName,
         quantity,
@@ -1877,6 +1965,8 @@ export class TencentDataStore {
     const timestamp = now();
     const next = {
       ...order,
+      ...(Object.hasOwn(input, 'order_total_usd') && (present(input.order_total_usd) || present(order.order_total_usd))
+        ? { order_total_usd: requiredOrderAmount(input.order_total_usd, '订单总金额（美元）') } : {}),
       order_no: orderNo,
       product_name: product,
       quantity,
@@ -2358,6 +2448,10 @@ export class TencentDataStore {
     if (['order_issues', 'order_issue_reads'].includes(table)) throw Object.assign(Error('问题记录只能通过订单问题接口访问'), { status: 403 });
     if (RETIRED_FEATURE_TABLES.has(table)) throw Object.assign(Error('该历史功能已停用'), { status: 403 });
     if (method === 'GET') return this.query(table, url, rangeHeader, this.visibleRows(table, userId));
+    if (table === 'orders' && ['POST', 'PATCH'].includes(method) &&
+        (Array.isArray(body) ? body : [body]).some(row => row && ORDER_MONEY_FIELDS.some(field => Object.hasOwn(row, field)))) {
+      throw Object.assign(Error('请通过订单金额或运费表单保存'), { status: 403 });
+    }
     const follower = this.isFollower(userId);
     const supervisor = this.isSupervisor(userId);
     const resourceEditor = table === 'internal_resource_tables' && this.internalResourcePermissions(userId).can_edit;
@@ -2417,12 +2511,13 @@ export class TencentDataStore {
           next.products=row.products.map(product=>product.factory_name===row.factory_name?{...product,factory_name:next.factory_name}:product);
         }
       }
-      return project(this.put(table, next), url.searchParams.get('select'));
+      const saved = this.put(table, next);
+      return project(table === 'orders' ? this.visibleOrderMoney(saved, userId) : saved, url.searchParams.get('select'));
     });
     if (method === 'DELETE') {
       if (table === 'orders') matchesRows.forEach(row => this.assertShopifyHandoffWritable(row, null));
       this.remove(table, matchesRows.map(row => row.id ?? row.key ?? row.resource_key));
-      return matchesRows.map(row => project(row, url.searchParams.get('select')));
+      return matchesRows.map(row => project(table === 'orders' ? this.visibleOrderMoney(row, userId) : row, url.searchParams.get('select')));
     }
     return matchesRows;
   }

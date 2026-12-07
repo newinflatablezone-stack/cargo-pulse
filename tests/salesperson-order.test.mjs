@@ -30,6 +30,31 @@ function attachImage(store, id) {
   store.put('order_images', { order_id: id, object_path: `${id}/product-image-photo.jpg`, file_name: '产品图片' });
 }
 
+test('the order owner edits the USD total, merchandisers edit freight, and only the supervisor sees the complete rate', t => {
+  const { store, business, other, follower, supervisor } = fixture(t);
+  const finance = store.upsertAccount({ email: 'costs@example.com', role: 'finance' });
+  const { id } = store.put('orders', { order_no: 'FIN-1', current_step: 'production', business_id: business.id, status: 'active' });
+  const run = (who, action, values={}) => store.orderFinancials(who.id, { id, action, ...values });
+  const saveCosts = (product_cost, blower_cost) => store.financeOrders(finance.id, { id, action: 'save', product_cost, blower_cost });
+  saveCosts('100', '');
+  assert.deepEqual(run(business, 'save_total', { order_total_usd: '100.00' }), { order_total_usd: '100' });
+  assert.deepEqual(run(follower, 'save_freight', { freight_cost: '50' }), { freight_cost: '50' });
+  assert.equal(run(supervisor, 'profit').profit_rate, null);
+  saveCosts('100', '0');
+  assert.equal(run(supervisor, 'profit').profit_rate, 150 / 650 * 0.95);
+  assert.deepEqual(run(follower, 'save_freight', { freight_cost: '0' }), { freight_cost: '0' });
+  assert.deepEqual(run(follower, 'freight'), { freight_cost: '0' });
+  assert.equal(run(supervisor, 'profit').profit_rate, 100 / 650 * 0.95);
+  run(business, 'save_total', { order_total_usd: '0' });
+  assert.equal(run(supervisor, 'profit').profit_rate, null);
+  assert.throws(() => run(follower, 'profit'), { status: 403 });
+  assert.throws(() => run(other, 'save_total', { order_total_usd: '900' }), { status: 404 });
+  assert.throws(() => run(finance, 'freight'), { status: 403 });
+  assert.throws(() => run(follower, 'save_freight', { freight_cost: '-1' }), { status: 400 });
+  assert.equal(store.visibleRows('orders', follower.id)[0].order_total_usd, undefined);
+  assert.equal(store.visibleRows('orders', business.id)[0].freight_cost, undefined);
+});
+
 test('saved manual drafts keep incomplete lines and images private until formal placement', t => {
   const {store,business,other,follower}=fixture(t);
   const request=(action, data={})=>store.salespersonOrder(business.id,{action,...data});
@@ -52,10 +77,11 @@ test('saved manual drafts keep incomplete lines and images private until formal 
   assert.throws(()=>store.salespersonOrder(other.id,{action:'get_draft',id}),{status:409});
   assert.throws(()=>request('place',{...partial,draft_updated_at:first.updated_at}),/产品名称须含中文/);
   assert.throws(()=>request('discard',{id}),{status:409});
-  const revised=request('save_draft',{...partial,draft_updated_at:first.updated_at,shipping_mode:'domestic_sea'});
+  const revised=request('save_draft',{...partial,draft_updated_at:first.updated_at,shipping_mode:'domestic_sea',order_total_usd:'150.25'});
+  assert.equal(request('get_draft',{id}).draft.order_total_usd,'150.25');
   assert.notEqual(revised.updated_at,first.updated_at);
   assert.throws(()=>request('save_draft',{...partial,draft_updated_at:first.updated_at,order_no:'STALE'}),{status:409});
-  const ready={id,...fields({order_no:'DRAFT-1'}),products:[{...fields(),requirements:'加急',image_paths:[path]}]};
+  const ready={id,...fields({order_no:'DRAFT-1'}),order_total_usd:'150.25',products:[{...fields(),requirements:'加急',image_paths:[path]}]};
   assert.throws(()=>request('place',{...ready,draft_updated_at:first.updated_at}),{status:409});
   assert.equal(request('place',{...ready,draft_updated_at:revised.updated_at}).current_step,'follower_create');
   assert.equal(store.canReadObject(follower.id,path),true);
@@ -79,7 +105,7 @@ test('Shopify drafts are per salesperson and do not claim or change the shared o
   assert.throws(()=>store.salespersonOrder(other.id,partial),/图片无效/);
   store.salespersonOrder(other.id,{...partial,products:[{product_name:'另一份草稿',image_paths:[otherPhoto]}]});
   const product={...fields(),requirements:'加急',image_paths:[path]};
-  assert.equal(store.shopifyHandoff(business.id,{action:'place',id,business_name:'Demi',products:[product],draft_updated_at:draft.updated_at}).current_step,'follower_create');
+  assert.equal(store.shopifyHandoff(business.id,{action: 'place', order_total_usd:'100',id,business_name:'Demi',products:[product],draft_updated_at:draft.updated_at}).current_step,'follower_create');
   assert.deepEqual(store.salespersonOrder(other.id,{action:'list_drafts'}),[]);
   assert.equal(store.canReadObject(follower.id,path),true);
   assert.equal(store.canReadObject(follower.id,otherPhoto),false);
@@ -104,16 +130,17 @@ test('a salesperson 新建下单 lands in 待跟单创建订单 for everyone, wi
   assert.equal(store.visibleRows('orders', supervisor.id).some(row => row.id === draft.id), false);
   assert.equal(store.canUploadShopifyProductImage(business.id, `${draft.id}/product-image-photo.jpg`), true);
   assert.equal(store.canUploadShopifyProductImage(other.id, `${draft.id}/product-image-photo.jpg`), false);
-  assert.throws(() => store.salespersonOrder(business.id, { action: 'place', id: draft.id, ...fields({ order_no: 'IZ-200' }) }), error => error.status === 400 && /图片/.test(error.message));
+  assert.throws(() => store.salespersonOrder(business.id, { action: 'place', order_total_usd:'100', id: draft.id, ...fields({ order_no: 'IZ-200' }) }), error => error.status === 400 && /图片/.test(error.message));
   attachImage(store, draft.id);
   for (const order_no of ['9052', '#9052', '  #9052  ']) {
-    assert.throws(() => store.salespersonOrder(business.id, { action: 'place', id: draft.id, ...fields({ order_no }) }), error => error.status === 400 && error.message === '自定义订单号' + CUSTOM_ORDER_NUMBER_RULE);
+    assert.throws(() => store.salespersonOrder(business.id, { action: 'place', order_total_usd:'100', id: draft.id, ...fields({ order_no }) }), error => error.status === 400 && error.message === '自定义订单号' + CUSTOM_ORDER_NUMBER_RULE);
   }
-  assert.throws(() => store.salespersonOrder(business.id, { action: 'place', id: draft.id, ...fields({ order_no: 'IZ-200', abnormal_note: '' }) }), error => error.status === 400);
+  assert.throws(() => store.salespersonOrder(business.id, { action: 'place', order_total_usd:'100', id: draft.id, ...fields({ order_no: 'IZ-200', abnormal_note: '' }) }), error => error.status === 400);
   store.put('orders', { id: 'taken', order_no: 'IZ-100', business_name: 'Sherry', business_id: other.id, current_step: 'production' });
-  assert.throws(() => store.salespersonOrder(business.id, { action: 'place', id: draft.id, ...fields({ order_no: '#iz-100' }) }), error => error.status === 409);
-  assert.throws(() => store.salespersonOrder(follower.id, { action: 'place', id: draft.id, ...fields({ order_no: 'IZ-200' }) }), error => error.status === 403);
-  const placed = store.salespersonOrder(business.id, { action: 'place', id: draft.id, ...fields({ order_no: 'IZ-200', order_date: '2020-01-01' }) });
+  assert.throws(() => store.salespersonOrder(business.id, { action: 'place', order_total_usd:'100', id: draft.id, ...fields({ order_no: '#iz-100' }) }), error => error.status === 409);
+  assert.throws(() => store.salespersonOrder(follower.id, { action: 'place', order_total_usd:'100', id: draft.id, ...fields({ order_no: 'IZ-200' }) }), error => error.status === 403);
+  assert.throws(() => store.salespersonOrder(business.id, { action: 'place', id: draft.id, ...fields({ order_no: 'IZ-200' }) }), /请填写订单总金额/);
+  const placed = store.salespersonOrder(business.id, { action: 'place', order_total_usd:'100', id: draft.id, ...fields({ order_no: 'IZ-200', order_date: '2020-01-01' }) });
   const waiting = store.all('orders').find(row => row.id === placed.id);
   assert.equal(waiting.current_step, 'follower_create');
   assert.equal(waiting.order_no, 'IZ-200');
@@ -157,7 +184,7 @@ test('a salesperson 新建下单 lands in 待跟单创建订单 for everyone, wi
   assert.equal(manual.order_date, '2026-11-22');
   assert.equal(manual.current_step, 'production');
   const shopify = store.importShopifyOrder({ id: 'gid://shopify/Order/9052', order_no: '#9052', product_name: 'Mat', quantity: 1, image_urls: ['https://cdn.shopify.com/9052.jpg'] });
-  store.shopifyHandoff(business.id, { action: 'place', id: shopify.id, order_no: '#9052', product_name: '垫子', quantity: 1, business_name: 'Demi', shipping_mode: 'other', blower: '包风机', customer_info: 'Ada\n1 Main St, Austin, TX 78701\nada@example.com\n+1 5551234567', abnormal_note: '备注' });
+  store.shopifyHandoff(business.id, { action: 'place', order_total_usd:'100', id: shopify.id, order_no: '#9052', product_name: '垫子', quantity: 1, business_name: 'Demi', shipping_mode: 'other', blower: '包风机', customer_info: 'Ada\n1 Main St, Austin, TX 78701\nada@example.com\n+1 5551234567', abnormal_note: '备注' });
   assert.equal(store.all('orders').find(row => row.id === shopify.id).order_no, '#9052');
 });
 
@@ -195,10 +222,10 @@ test('manual multi-product orders preserve line quantities, requirements and ind
     {product_name:'拱门 Arch',quantity:3,size:'5 米',blower:'不包气泵',requirements:'蓝色',image_paths:[photoB]}
   ];
   const {abnormal_note: _note, ...common}=fields({order_no:'MULTI-1'});
-  assert.throws(()=>store.salespersonOrder(business.id,{...common,action:'place',id,products:[{...products[0],image_paths:['other/product-image.jpg']}]}),/图片无效/);
-  assert.throws(()=>store.salespersonOrder(business.id,{...common,action:'place',id,products:[products[0],{...products[1],requirements:''}]}),/第 2 行/);
-  assert.throws(()=>store.salespersonOrder(business.id,{...common,action:'place',id,products:[products[0],{...products[1],product_name:'Arch'}]}),/产品名称须含中文/);
-  store.salespersonOrder(business.id,{...common,action:'place',id,products});
+  assert.throws(()=>store.salespersonOrder(business.id,{...common,action: 'place', order_total_usd:'100',id,products:[{...products[0],image_paths:['other/product-image.jpg']}]}),/图片无效/);
+  assert.throws(()=>store.salespersonOrder(business.id,{...common,action: 'place', order_total_usd:'100',id,products:[products[0],{...products[1],requirements:''}]}),/第 2 行/);
+  assert.throws(()=>store.salespersonOrder(business.id,{...common,action: 'place', order_total_usd:'100',id,products:[products[0],{...products[1],product_name:'Arch'}]}),/产品名称须含中文/);
+  store.salespersonOrder(business.id,{...common,action: 'place', order_total_usd:'100',id,products});
   const saved=store.all('orders').find(order=>order.id===id);
   assert.equal(saved.quantity,5);
   assert.equal(saved.products[1].product_name,'拱门 Arch');

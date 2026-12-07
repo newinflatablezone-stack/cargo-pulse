@@ -105,7 +105,7 @@ test('before 下单 a salesperson can delete a Shopify image and an uploaded ima
   const reopened = store.all('orders').find(row => row.id === waiting.id);
   assert.equal(reopened.shopify_image_urls.includes(IMAGE_A), false);
   assert.equal(store.all('order_images').some(row => row.object_path === upload), false);
-  const placed = store.shopifyHandoff(business.id, { action: 'place', id: waiting.id, order_no: '#9101', ...supplementFields(), shopify_image_urls: reopened.shopify_image_urls });
+  const placed = store.shopifyHandoff(business.id, { action: 'place', order_total_usd:'100', id: waiting.id, order_no: '#9101', ...supplementFields(), shopify_image_urls: reopened.shopify_image_urls });
   const afterPlace = store.all('orders').find(row => row.id === placed.id);
   assert.equal(afterPlace.current_step, 'follower_create');
   assert.deepEqual(afterPlace.shopify_image_urls, [IMAGE_B]);
@@ -135,7 +135,7 @@ test('after 下单 and after 创建订单 only that order salesperson can delete
   const { store, business, other, ella, follower, supervisor } = fixture(t);
   const waiting = importWaiting(store);
   const upload = addUpload(store, waiting, 'kept.jpg');
-  store.shopifyHandoff(business.id, { action: 'place', id: waiting.id, order_no: '#9101', ...supplementFields() });
+  store.shopifyHandoff(business.id, { action: 'place', order_total_usd:'100', id: waiting.id, order_no: '#9101', ...supplementFields() });
   assert.throws(() => store.removeSalespersonProductImage(other.id, { id: waiting.id, image_url: IMAGE_A }), error => error.status === 403);
   assert.throws(() => store.removeSalespersonProductImage(ella.id, { id: waiting.id, image_url: IMAGE_A }), error => error.status === 403);
   assert.throws(() => store.removeSalespersonProductImage(follower.id, { id: waiting.id, object_path: upload }), error => error.status === 403);

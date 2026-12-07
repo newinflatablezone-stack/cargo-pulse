@@ -37,7 +37,7 @@ function placeShopify(store, business) {
     id: 'gid://shopify/Order/9053', order_no: '#9053', order_date: '2026-11-22', product_name: 'Arch', quantity: 2,
     image_urls: ['https://cdn.shopify.com/a.jpg'], customer_info: 'Ada', shipping_mode: 'domestic_express', blower: '气泵'
   });
-  store.shopifyHandoff(business.id, { action: 'place', id: imported.id, order_no: '#9053', ...supplementFields() });
+  store.shopifyHandoff(business.id, { action: 'place', order_total_usd:'100', id: imported.id, order_no: '#9053', ...supplementFields() });
   return store.all('orders').find(row => row.id === imported.id);
 }
 
@@ -167,7 +167,7 @@ test('after 创建订单 the same salesperson can supplement without resetting t
   assert.equal(store.userNotifications(follower.id, { action: 'list' }).unread_count, 1);
   const manual = store.salespersonOrder(business.id, { action: 'draft' });
   store.put('order_images', { order_id: manual.id, object_path: `${manual.id}/product-image-photo.jpg`, file_name: '产品图片' });
-  const salespersonPlaced = store.salespersonOrder(business.id, { action: 'place', id: manual.id, ...supplementFields({ order_no: 'IZ-200' }) });
+  const salespersonPlaced = store.salespersonOrder(business.id, { action: 'place', order_total_usd:'100', id: manual.id, ...supplementFields({ order_no: 'IZ-200' }) });
   assert.throws(() => store.updateSalespersonSupplement(business.id, { id: salespersonPlaced.id, ...supplementFields({ order_no: '#9052' }) }), error => error.status === 400 && /纯数字/.test(error.message));
   const renamed = store.updateSalespersonSupplement(business.id, { id: salespersonPlaced.id, ...supplementFields({ order_no: 'IZ-201', product_name: '手动加大' }) });
   assert.equal(store.all('orders').find(row => row.id === renamed.id).order_no, 'IZ-201');

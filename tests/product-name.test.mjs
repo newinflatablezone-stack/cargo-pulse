@@ -29,7 +29,7 @@ function importOrder(store, product_name = IMPORTED, extra = {}) {
 
 function placeBody(id, product_name, extra = {}) {
   return {
-    action: 'place', id, order_no: '#9052', product_name, quantity: 1, business_name: 'Demi',
+    action: 'place', order_total_usd:'100', id, order_no: '#9052', product_name, quantity: 1, business_name: 'Demi',
     shipping_mode: 'domestic_sea', blower: '包风机', customer_info: CUSTOMER, abnormal_note: '备注', ...extra
   };
 }
@@ -178,13 +178,13 @@ test('保存 uses the same Chinese name rule for edits and manual orders', t => 
   assert.equal(store.all('orders').find(row => row.id === saved.id).current_step, 'business_placed');
   const draft = store.salespersonOrder(business.id, { action: 'draft' });
   store.put('order_images', { order_id: draft.id, object_path: `${draft.id}/product-image-photo.jpg`, file_name: '产品图片' });
-  const placeCustom = product_name => store.salespersonOrder(business.id, { action: 'place', id: draft.id, ...supplementBody(draft.id, product_name, { order_no: 'IZ-200' }) });
+  const placeCustom = product_name => store.salespersonOrder(business.id, { action: 'place', order_total_usd:'100', id: draft.id, ...supplementBody(draft.id, product_name, { order_no: 'IZ-200' }) });
   assert.throws(() => placeCustom('Castle'), error => error.status === 400 && error.message === PRODUCT_NAME_RULE);
   assert.throws(() => placeCustom('   '), error => error.status === 400 && error.message === PRODUCT_NAME_RULE);
   assert.throws(() => placeCustom('2'), error => error.status === 400 && error.message === PRODUCT_NAME_RULE);
   assert.throws(() => placeCustom('！'), error => error.status === 400 && error.message === PRODUCT_NAME_RULE);
   assert.throws(
-    () => store.salespersonOrder(business.id, { action: 'place', id: draft.id, ...supplementBody(draft.id, 'Castle', { order_no: 'IZ-200', customer_info: 'Ada\nada@example.com\n+1 5551234567' }) }),
+    () => store.salespersonOrder(business.id, { action: 'place', order_total_usd:'100', id: draft.id, ...supplementBody(draft.id, 'Castle', { order_no: 'IZ-200', customer_info: 'Ada\nada@example.com\n+1 5551234567' }) }),
     error => error.status === 400 && error.message === '客户信息还缺少：地址'
   );
   assert.equal(store.all('orders').find(row => row.id === draft.id).current_step, 'salesperson_draft');

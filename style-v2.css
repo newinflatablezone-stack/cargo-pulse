@@ -1260,6 +1260,12 @@ header nav{margin-left:auto}
 .salesperson-draft-list{display:grid;gap:8px}
 .salesperson-draft-list button{text-align:left;white-space:normal;overflow-wrap:anywhere}
 .salesperson-draft-actions{display:flex;flex-wrap:wrap;gap:8px}
+.order-money-field small{color:#526961;line-height:1.45}
+.order-financial-row{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:20px 0 0;padding:16px;border:1px solid #d8e3dc;border-radius:10px}
+.order-financial-row .order-money-field{display:grid;gap:7px;flex:1 1 220px;margin:0}
+.order-financial-row p{flex-basis:100%;margin:0}
+.order-financial-row p:empty{display:none}
+.order-financial-row dd{margin:0;font-weight:700}
 form [data-draft-status]{margin:8px 0 0;color:#496158;font-size:.9rem}
 
 #resourceDialog:has(.internal-resource-modal){width:min(1480px,96vw);max-width:none;height:min(900px,92vh);max-height:92vh;padding:0;border:0;border-radius:16px;overflow:hidden;background:#f4f7f5}

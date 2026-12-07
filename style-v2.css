@@ -1266,6 +1266,14 @@ header nav{margin-left:auto}
 .order-financial-row p{flex-basis:100%;margin:0}
 .order-financial-row p:empty{display:none}
 .order-financial-row dd{margin:0;font-weight:700}
+.order-list-amount{grid-column:1/-1;display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:4px;padding-top:8px;border-top:1px solid #e1e9e4;color:#304d43;font-size:13px}
+.order-list-amount form{display:flex;align-items:flex-start;flex-wrap:wrap;gap:8px;max-width:100%}
+.order-list-amount .order-money-field{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:0}
+.order-list-amount input{width:115px;max-width:100%;min-height:34px;padding:5px 8px}
+.order-list-amount button{min-height:34px;padding:5px 12px;font-size:13px;white-space:nowrap}
+.order-list-amount small,.order-list-amount p{flex-basis:100%;margin:0;font-size:11px}
+.order-list-amount p:empty{display:none}
+@media(max-width:650px){.orders .order-card .order-list-amount{grid-row:4;padding-top:6px;font-size:12px}}
 form [data-draft-status]{margin:8px 0 0;color:#496158;font-size:.9rem}
 
 #resourceDialog:has(.internal-resource-modal){width:min(1480px,96vw);max-width:none;height:min(900px,92vh);max-height:92vh;padding:0;border:0;border-radius:16px;overflow:hidden;background:#f4f7f5}

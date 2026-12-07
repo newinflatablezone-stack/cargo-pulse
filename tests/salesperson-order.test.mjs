@@ -55,6 +55,27 @@ test('the order owner edits the USD total, merchandisers edit freight, and only 
   assert.equal(store.visibleRows('orders', business.id)[0].freight_cost, undefined);
 });
 
+test('salespeople can fill missing list totals from December 1, including unclaimed orders', t => {
+  const { store, business, other, follower } = fixture(t);
+  const enter = (who, order, order_total_usd) => store.orderFinancials(who.id, {
+    id: order.id, action: 'fill_total', order_total_usd
+  });
+  const order = store.put('orders', { order_no:'AMOUNT-1', current_step:'production', business_id:business.id, order_date:'2026-12-01' });
+  const older = store.put('orders', { ...order, id:'order-before-december', order_no:'AMOUNT-2',
+    order_date:'2026-11-30', created_at:'2026-12-01T01:00:00Z' });
+  assert.throws(() => enter(business, older, '10'), { status:400 });
+  assert.throws(() => enter(other, order, '10'), { status:404 });
+  assert.throws(() => enter(follower, order, '10'), { status:403 });
+  assert.deepEqual(enter(business, order, '0'), { order_total_usd:'0' });
+  assert.deepEqual(enter(business, order, '40'), { order_total_usd:'0', already_saved:true });
+  const unclaimed = store.put('orders', { order_no:'#9111', current_step:'sales_supplement',
+    shopify_order_id:'gid://shopify/Order/9111', created_at:'2026-11-30T16:00:00Z' });
+  assert.deepEqual(enter(other, unclaimed, '70.50'), { order_total_usd:'70.5' });
+  const saved = store.visibleRows('orders', business.id).find(row => row.id === unclaimed.id);
+  assert.equal(saved.current_step,'sales_supplement');
+  assert.equal(saved.order_total_usd,'70.5');
+});
+
 test('saved manual drafts keep incomplete lines and images private until formal placement', t => {
   const {store,business,other,follower}=fixture(t);
   const request=(action, data={})=>store.salespersonOrder(business.id,{action,...data});

@@ -346,6 +346,7 @@ function parseWeeklyStoredNumber(value, integer, label) {
 }
 
 const ORDER_MONEY_FIELDS = ['order_total_usd', 'freight_cost', 'shopify_order_total', 'shopify_order_currency', 'shopify_order_partially_refunded'];
+const ORDER_LIST_AMOUNT_START = '2026-12-01';
 
 function requiredOrderAmount(value, label) {
   const amount = parseWeeklyStoredNumber(value, false, label);
@@ -1018,6 +1019,17 @@ export class TencentDataStore {
       }
     }
     if (input.action === 'save_total' && this.salespersonCanRevise(order) && this.ownsOrder(userId, order)) {
+      const order_total_usd = requiredOrderAmount(input.order_total_usd, '订单总金额（美元）');
+      this.put('orders', { ...order, order_total_usd });
+      return { order_total_usd };
+    }
+    if (input.action === 'fill_total' && actor.role === 'business') {
+      const unclaimed = order.current_step === SALES_SUPPLEMENT && Boolean(order.shopify_order_id);
+      if (!unclaimed && !(this.salespersonCanRevise(order) && this.ownsOrder(userId, order))) fail('没有权限', 403);
+      const created = new Date(order.created_at);
+      const date = order.order_date?.slice(0, 10) || (Number.isFinite(+created) ? beijingOrderDate(created) : '');
+      if (date < ORDER_LIST_AMOUNT_START) fail('这笔订单不在列表补录范围内', 400);
+      if (present(order.order_total_usd)) return { order_total_usd: order.order_total_usd, already_saved: true };
       const order_total_usd = requiredOrderAmount(input.order_total_usd, '订单总金额（美元）');
       this.put('orders', { ...order, order_total_usd });
       return { order_total_usd };

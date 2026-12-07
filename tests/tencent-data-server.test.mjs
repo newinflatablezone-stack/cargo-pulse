@@ -139,9 +139,9 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
     const factoryWorkbook=new ExcelJS.Workbook();
     await factoryWorkbook.xlsx.load(Buffer.from(await workbookResponse.arrayBuffer()));
     const factorySheet=factoryWorkbook.getWorksheet('工厂下单');
-    assert.equal(factorySheet.getCell('I1').value,'工厂单号');
-    assert.equal(factorySheet.getCell('I2').value,factoryNumber);
-    assert.equal(factorySheet.getCell('I3').value,factoryNumber);
+    assert.equal(factorySheet.getCell('A1').value,'工厂单号');
+    assert.equal(factorySheet.getCell('A2').value,factoryNumber);
+    assert.equal(factorySheet.getCell('A3').value,factoryNumber);
     const access = await fetch(`${baseUrl}/rest/v1/rpc/internal_resource_permissions`, { method: 'POST', headers: followerHeaders, body: '{}' });
     assert.equal(access.status, 200);
     assert.equal((await access.json()).can_edit, true);

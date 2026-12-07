@@ -104,7 +104,7 @@ test('真实 HTTP：业务员互相不可见，图片链接绑定登录人，转
   const orderSheet=workbook.getWorksheet('工厂下单'),imageSheet=workbook.getWorksheet('图片明细');
   assert.equal(orderSheet.getImages().length,2);
   assert.equal(imageSheet.getImages().length,2);
-  assert.equal(orderSheet.getCell('C3').value,'2 张图片未嵌入，原因见「图片明细」');
+  assert.equal(orderSheet.getCell('D3').value,'2 张图片未嵌入，原因见「图片明细」');
   assert.equal(imageSheet.getCell('F4').value,'原上传图片已不可用');
   assert.equal(imageSheet.getCell('F5').value,'图片无法读取或转换');
   for(const cell of ['E2','E3']){

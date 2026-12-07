@@ -1,5 +1,5 @@
 export const FACTORY_EXPORT_COLUMNS = Object.freeze([
-  '下单日期', '产品名称', '产品图片', '尺寸', '数量', '下单要求', '交货日期', '图片URL', '工厂单号'
+  '工厂单号', '下单日期', '产品名称', '产品图片', '尺寸', '数量', '下单要求', '交货日期', '图片URL'
 ]);
 
 export const FACTORY_EXPORT_EXCLUDED_STEPS = Object.freeze([
@@ -68,13 +68,13 @@ function exportQuantity(value) {
 export function factoryExportRows(order) {
   if (!isFactoryExportable(order)) return [];
   return [{
+    工厂单号: String(order.factory_order_no || ''),
     下单日期: officialOrderDate(order),
     产品名称: String(order.product_name ?? '').trim(),
     尺寸: String(order.size ?? '').trim(),
     数量: exportQuantity(order.quantity),
     下单要求: String(order.requirements ?? '').trim(),
-    交货日期: '',
-    工厂单号: String(order.factory_order_no || '')
+    交货日期: ''
   }];
 }
 
@@ -211,7 +211,10 @@ export async function buildFactoryOrderWorkbook(orders, imagesByOrderId = new Ma
   const views = [{ state: 'frozen', ySplit: 1 }];
   const sheet = workbook.addWorksheet(FACTORY_EXPORT_SHEET, { views });
   const detail = workbook.addWorksheet(FACTORY_IMAGE_SHEET, { views });
-  const columnWidths = [14, 28, 46, 16, 10, 36, 14, 48, 12];
+  const columnWidths = [12, 14, 28, 46, 16, 10, 36, 14, 48];
+  const imageColumn = FACTORY_EXPORT_COLUMNS.indexOf('产品图片') + 1;
+  const urlColumn = FACTORY_EXPORT_COLUMNS.indexOf('图片URL') + 1;
+  const imageWidth = columnWidths[imageColumn - 1];
   const detailWidths = [16, 28, 10, 20, 70, 23];
   setHeader(sheet, [...FACTORY_EXPORT_COLUMNS], columnWidths);
   setHeader(detail, ['下单表行号', '产品名称', '图片序号', '产品图片', '图片URL', '说明'], detailWidths);
@@ -241,24 +244,24 @@ export async function buildFactoryOrderWorkbook(orders, imagesByOrderId = new Ma
         lineHeight(image?.text, detailWidths[5]), image?.mediaId == null ? 24 : (previewSize + EMBED_PADDING * 2) * PX_TO_PT
       )));
     });
-    if (images.length === 1) row.getCell(8).value = imageLink(httpsUrl(images[0]?.url));
-    if (images.length > 1) row.getCell(8).value = '见「图片明细」第 ' + firstDetail + '–' + detail.rowCount + ' 行（' + images.length + ' 张）';
+    if (images.length === 1) row.getCell(urlColumn).value = imageLink(httpsUrl(images[0]?.url));
+    if (images.length > 1) row.getCell(urlColumn).value = '见「图片明细」第 ' + firstDetail + '–' + detail.rowCount + ' 行（' + images.length + ' 张）';
 
     const embedded = images.filter(image => image?.mediaId != null);
     const missing = images.length - embedded.length;
     const previews = embedded.slice(0, PREVIEW_LIMIT);
-    const size = Math.floor((columnWidths[2] * PX_PER_EXCEL_WIDTH - EMBED_PADDING * 2 - EMBED_GAP * (PREVIEWS_PER_ROW - 1)) / PREVIEWS_PER_ROW);
+    const size = Math.floor((imageWidth * PX_PER_EXCEL_WIDTH - EMBED_PADDING * 2 - EMBED_GAP * (PREVIEWS_PER_ROW - 1)) / PREVIEWS_PER_ROW);
     const bands = Math.ceil(previews.length / PREVIEWS_PER_ROW);
-    previews.forEach((image, index) => addPhoto(sheet, row, 3, image,
+    previews.forEach((image, index) => addPhoto(sheet, row, imageColumn, image,
       EMBED_PADDING + (index % PREVIEWS_PER_ROW) * (size + EMBED_GAP),
       EMBED_PADDING + Math.floor(index / PREVIEWS_PER_ROW) * (size + EMBED_GAP), size));
     const notes = [];
     if (embedded.length > previews.length) notes.push('其余图片见「图片明细」');
     if (missing) notes.push(images.length === 1 && images[0]?.text ? images[0].text : `${missing} 张图片未嵌入，原因见「图片明细」`);
-    if (notes.length) row.getCell(3).value = notes.join('\n');
+    if (notes.length) row.getCell(imageColumn).value = notes.join('\n');
     const previewHeight = bands ? (bands * size + (bands - 1) * EMBED_GAP + EMBED_PADDING * 2) * PX_TO_PT : 0;
-    const imageNoteHeight = notes.length ? lineHeight(row.getCell(3).value, columnWidths[2]) : 0;
-    if (previews.length && imageNoteHeight) row.getCell(3).alignment = { vertical: 'bottom', wrapText: true };
+    const imageNoteHeight = notes.length ? lineHeight(row.getCell(imageColumn).value, imageWidth) : 0;
+    if (previews.length && imageNoteHeight) row.getCell(imageColumn).alignment = { vertical: 'bottom', wrapText: true };
     row.height = Math.min(409, Math.ceil(Math.max(
       previewHeight + imageNoteHeight,
       ...columnWidths.map((width, index) => lineHeight(row.getCell(index + 1).value, width))

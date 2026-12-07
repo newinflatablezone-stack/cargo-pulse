@@ -104,9 +104,9 @@ test('workbook keeps every photo and clickable URL with normal row heights', asy
   const detail = workbook.getWorksheet(FACTORY_IMAGE_SHEET);
   assert.deepEqual(sheet.getRow(1).values.slice(1), [...FACTORY_EXPORT_COLUMNS]);
   assert.equal(sheet.rowCount, 3);
-  assert.equal(sheet.getRow(2).getCell(8).value.hyperlink, unavailable);
-  assert.equal(sheet.getRow(3).getCell(7).value, '');
-  assert.match(sheet.getRow(3).getCell(8).value, /图片明细.*18 张/);
+  assert.equal(sheet.getRow(2).getCell(9).value.hyperlink, unavailable);
+  assert.equal(sheet.getRow(3).getCell(8).value, '');
+  assert.match(sheet.getRow(3).getCell(9).value, /图片明细.*18 张/);
   assert.equal(sheet.getImages().length, 12);
   assert.equal(detail.getImages().length, 18);
   assert.equal(detail.rowCount, 20);
@@ -119,7 +119,7 @@ test('workbook keeps every photo and clickable URL with normal row heights', asy
     assert.deepEqual(row.getCell(5).value, { text: url, hyperlink: url });
     assert.ok(row.height > 70 && row.height <= 409);
   });
-  assertPhotoBounds(sheet, 3);
+  assertPhotoBounds(sheet, 4);
   assertPhotoBounds(detail, 4);
   assert.equal(workbook.model.media.length, 1);
   const dumped = JSON.stringify([sheet.getRow(1).values, sheet.getRow(2).values, sheet.getRow(3).values]);
@@ -150,8 +150,8 @@ test('a single embedded photo also has its full URL in the order sheet', async (
     ['order-1', [{ buffer: PNG, extension: 'png', url }]]
   ])));
   assert.equal(sheet.getImages().length, 1);
-  assert.deepEqual(sheet.getRow(2).getCell(8).value, { text: url, hyperlink: url });
-  assert.equal(sheet.getRow(2).getCell(7).value, '');
+  assert.deepEqual(sheet.getRow(2).getCell(9).value, { text: url, hyperlink: url });
+  assert.equal(sheet.getRow(2).getCell(8).value, '');
 });
 
 test('an empty selection does not build a workbook', async () => {

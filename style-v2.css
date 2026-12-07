@@ -1302,19 +1302,28 @@ header nav{margin-left:auto}
 .order-equipment-spec [data-remove-spec]{grid-column:-2}
 .order-equipment-line label{margin:0}
 .order-equipment-form [role=status]:empty{display:none}
+.order-panel{--order-profit-column-width:74px}
+.order-profit-heading{display:none}
 .order-profit-slot{justify-self:end;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 .order-profit-slot small{display:block;margin-bottom:2px;color:#60766d;font-size:11px}
 .order-profit-slot strong{font-size:14px}
 .order-profit-low{color:#b52221}
 @media(min-width:1050px){
+  .order-panel .toolbar:has(>.order-profit-heading){
+    display:grid;grid-template-columns:minmax(0,1fr) auto auto calc(var(--order-profit-column-width) + 6px);
+  }
+  .order-panel .toolbar>.order-profit-heading{
+    display:block;margin-inline-end:6px;
+    text-align:right;font-size:12px;font-weight:700;color:#285548;
+  }
   .orders .order-card:has(>.order-profit-slot){
-    grid-template-columns:86px minmax(0,1fr) minmax(375px,1.2fr) minmax(80px,130px) 74px;
+    grid-template-columns:86px minmax(0,1fr) minmax(375px,1.2fr) minmax(80px,130px) var(--order-profit-column-width);
   }
   .orders .order-profit-slot{grid-column:5;grid-row:1}
+  .orders .order-profit-slot small{display:none}
 }
 @media(max-width:1049px){
   .orders .order-profit-slot{grid-column:1/-1;grid-row:4}
-  .orders .order-profit-slot:empty{display:none}
 }
 @media(min-width:801px){
   .orders .order-card-money-layout{

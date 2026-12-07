@@ -10,10 +10,10 @@ const supervisor = app.slice(app.indexOf('const SUPERVISOR_EMAIL='), app.indexOf
 const follow = app.slice(app.indexOf('function canFollowOrders('), app.indexOf('const factoryExportSelection'));
 const LEGACY = '<i>查看详情 →</i>';
 
-test('order profit is blank when missing and marks only rates below 20 percent red', () => {
+test('order profit shows a dash when missing and marks only rates below 20 percent red', () => {
   const helpers=app.slice(app.indexOf('function lowOrderProfit('),app.indexOf('function orderProfitSlot('));
   const {render}=run(helpers+'\nrender=orderProfitContent;', {});
-  assert.equal(render(null),'');
+  assert.match(render(null), /<strong>-<\/strong>/);
   assert.match(render(0), /class="order-profit-low">0\.00%/);
   assert.match(render(0.195), /class="order-profit-low">19\.50%/);
   assert.match(render(0.2), /class="">20\.00%/);

@@ -45,11 +45,21 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
   store.put('orders', {id:'factory-handoff',order_no:'HANDOFF-1',order_date:'2025-01-01',current_step:'business_placed',factory_name:'Factory A'});
   store.put('order_events', {id:'factory-start',order_id:'factory-handoff',step_key:'business_placed'});
   store.put('orders', {id:'shopify-pending-delete',order_no:'#TEST-DELETE',shopify_order_id:'gid://shopify/Order/12345',current_step:'sales_supplement'});
-  store.put('orders', {id:'finance-order',order_no:'FIN-1',current_step:'production',customer_info:'private@example.com',
-    factory_name:'Hidden factory',tracking_no:'SECRET-TRACKING',business_name:'Sherry',products:[
-      {product_name:'滑梯',size:'4m',quantity:2,requirements:'蓝色',blower:'包风机',factory_name:'Hidden factory',
+  store.put('orders', {id:'finance-order',order_no:'FIN-1',order_date:'2026-12-01',current_step:'production',customer_info:'private@example.com',
+    factory_name:'工厂一',tracking_no:'SECRET-TRACKING',business_name:'Sherry',products:[
+      {product_name:'滑梯',size:'4m',quantity:2,requirements:'蓝色',blower:'包风机',factory_name:'工厂一',
         image_paths:['finance-order/product-image-selected.png']}
     ]});
+  store.put('orders', {id:'finance-multi',order_no:'MULTI-1',current_step:'production',factory_name:'工厂一',products:[
+    {product_name:'滑道',quantity:2,blower:'风机',factory_name:'工厂一'},
+    {product_name:'气垫',quantity:4,blower:'包气泵',factory_name:'工厂二'},
+    {product_name:'球门',quantity:3,blower:'包风机',factory_name:'工厂二'},
+    {product_name:'旧产品',quantity:1}
+  ]});
+  store.put('order_factories',{order_id:'finance-multi',factory_name:'工厂二'});
+  store.put('order_factories',{order_id:'finance-multi',factory_name:'工厂一'});
+  store.put('orders', {id:'finance-legacy',order_no:'LEGACY-1',current_step:'production',
+    factory_name:'工厂一、工厂二',product_name:'水球',quantity:2,blower:'不包风机'});
   for(const name of ['product-image-selected.png','product-image-orphan.png','delivery-proof-test.png']){
     store.put('order_images',{order_id:'finance-order',object_path:'finance-order/'+name});
   }
@@ -154,9 +164,20 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
       assert.equal((await fetch(baseUrl+path,{headers:financeHeaders})).status,403,path);
     }
     const financeList=async query=>(await post('finance_orders',financeHeaders,{action:'list',query})).json();
-    const expectedProduct={product_name:'滑梯',size:'4m',quantity:2,requirements:'蓝色',blower:'包风机',
+    const expectedProduct={product_name:'滑梯',size:'4m',quantity:2,requirements:'蓝色',blower:'包风机',factory_name:'工厂一',
       image_urls:[],image_paths:['finance-order/product-image-selected.png']};
-    assert.deepEqual((await financeList('FIN-')).orders,[{id:'finance-order',order_no:'FIN-1',products:[expectedProduct],costs:{product_cost:null,blower_cost:null}}]);
+    assert.deepEqual((await financeList('FIN-')).orders,[{id:'finance-order',order_no:'FIN-1',order_date:'2026-12-01',
+      suppliers:['工厂一'],blower_count:2,blower_count_incomplete:false,products:[expectedProduct],costs:{product_cost:null,blower_cost:null}}]);
+    const multi=(await financeList('MULTI-1')).orders[0];
+    assert.equal(multi.order_date,null);
+    assert.deepEqual(multi.suppliers,['工厂二','工厂一']);
+    assert.equal(multi.products[1].factory_name,'工厂二');
+    assert.equal(multi.blower_count,5);
+    assert.equal(multi.blower_count_incomplete,true);
+    const legacy=(await financeList('LEGACY-1')).orders[0];
+    assert.deepEqual(legacy.suppliers,['工厂一','工厂二']);
+    assert.equal(legacy.blower_count,0);
+    assert.equal(legacy.blower_count_incomplete,false);
     assert.equal((await financeList('TRACK-')).orders.length,2);
     const financeSave=(product_cost,blower_cost)=>post('finance_orders',financeHeaders,{
       action:'save',id:'finance-order',product_cost,blower_cost

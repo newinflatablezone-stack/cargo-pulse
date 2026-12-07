@@ -167,6 +167,21 @@ function productOrderSummary(products) {
   };
 }
 
+function financeBlowerCount(products) {
+  let blower_count = 0;
+  let blower_count_incomplete = products.length === 0;
+  for (const product of products) {
+    const choice = normalizeBlowerChoice(product.blower);
+    const quantity = Number(product.quantity);
+    if (!choice || (choice === '包风机' && (!Number.isSafeInteger(quantity) || quantity < 1))) {
+      blower_count_incomplete = true;
+    } else if (choice === '包风机') {
+      blower_count += quantity;
+    }
+  }
+  return { blower_count, blower_count_incomplete };
+}
+
 export function shopifyLineSummary(items) {
   const names = [];
   let quantity = 0;
@@ -972,6 +987,7 @@ export class TencentDataStore {
       quantity:['number','string'].includes(typeof product.quantity)?product.quantity:null,
       requirements:typeof product.requirements==='string'?product.requirements:'',
       blower:typeof product.blower==='string'?product.blower:'',
+      ...(typeof product.factory_name === 'string' && product.factory_name.trim() ? { factory_name:product.factory_name.trim() } : {}),
       image_urls:httpsUrls(product.image_urls)||[]
     });
     if (input.action==='list') {
@@ -983,11 +999,26 @@ export class TencentDataStore {
       const total=matches.length, size=30;
       const page=Math.max(1,Math.min(Math.ceil(total/size),Number.isSafeInteger(input.page)?input.page:1));
       const readCosts=this.db.prepare('SELECT product_cost,blower_cost FROM finance_order_costs WHERE order_id=?');
-      return {total,page,orders:matches.slice((page-1)*size,page*size).map(order=>{
+      const pageOrders = matches.slice((page-1)*size,page*size);
+      const suppliersByOrder = new Map(pageOrders.map(order => [order.id, []]));
+      for (const row of this.all('order_factories')) {
+        if (typeof row.factory_name === 'string' && row.factory_name.trim()) {
+          suppliersByOrder.get(row.order_id)?.push(row.factory_name.trim());
+        }
+      }
+      return {total,page,orders:pageOrders.map(order=>{
         const paths=this.financeProductImages(order);
-        const products=Array.isArray(order.products)&&order.products.length?order.products.filter(Boolean):[{...order,image_urls:order.shopify_image_urls,image_paths:paths}];
+        const items = Array.isArray(order.products) ? order.products.filter(Boolean) : [];
+        const products = items.length ? items : [{ ...order, image_urls:order.shopify_image_urls, image_paths:paths }];
+        const assigned = items.map(product => String(product.factory_name || '').trim()).filter(Boolean);
+        const recorded = suppliersByOrder.get(order.id);
+        const suppliers = recorded.length ? recorded : assigned.length ? assigned :
+          String(order.factory_name || '').split('、').map(name => name.trim()).filter(Boolean);
         return {
           id:order.id,order_no:order.order_no,
+          order_date: /^\d{4}-\d{2}-\d{2}(?:$|T)/.test(order.order_date || '') ? order.order_date.slice(0, 10) : null,
+          suppliers:[...new Set(suppliers)],
+          ...financeBlowerCount(products),
           products:products.map(product=>({...fields(product),image_paths:paths.filter(path=>Array.isArray(product.image_paths)&&product.image_paths.includes(path))})),
           costs:readCosts.get(order.id)||{product_cost:null,blower_cost:null}
         };

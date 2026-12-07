@@ -12,11 +12,23 @@ function totalCost(productCost, blowerCost) {
   return addDecimal(values);
 }
 
+function orderFacts(order) {
+  const count = Number.isSafeInteger(order.blower_count) && order.blower_count >= 0 ? order.blower_count : null;
+  const blowerText = count === null || (count === 0 && order.blower_count_incomplete)
+    ? '待确认' : `${count} 台${order.blower_count_incomplete?'（部分待确认）':''}`;
+  return `<dl class="finance-order-facts">
+    <div><dt>下单日期</dt><dd class="finance-order-date">${escape(order.order_date || '—')}</dd></div>
+    <div><dt>供应商</dt><dd>${escape(order.suppliers?.join('、') || '未分配')}</dd></div>
+    <div><dt>风机数量</dt><dd title="按标为包风机的产品数量计算">${blowerText}</dd></div>
+  </dl>`;
+}
+
 export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProductImages}) {
   root.innerHTML=`<header class="finance-header"><strong>财务订单</strong><button type="button" data-finance-exit>${escape(exitLabel)}</button></header>
   <main class="finance-page" data-finance-page>
     <form class="finance-search"><input name="query" type="search" aria-label="搜索订单" placeholder="搜索订单号或产品名称" maxlength="120"><button type="submit">搜索</button></form>
-    <p class="finance-status" role="status"></p><div class="finance-table-scroll"></div>
+    <div class="finance-list-info"><p class="finance-status" role="status"></p><small>风机数量按「包风机」的产品数量计算。</small></div>
+    <div class="finance-table-scroll"></div>
     <nav class="finance-pages" aria-label="财务订单分页"></nav>
   </main>`;
   root.querySelector('[data-finance-exit]').onclick=onExit;
@@ -37,9 +49,10 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
       const result=await request('list',{page:pageNumber,query});
       if(!page.isConnected||current!==revision)return;
       status.textContent=`共 ${result.total} 个订单`;
-      list.innerHTML=result.orders.length?`<table><thead><tr><th>订单号</th><th>订单内容</th><th>产品成本</th></tr></thead><tbody>
+      list.innerHTML=result.orders.length?`<table><thead><tr><th>订单号</th><th>下单信息</th><th>订单内容</th><th>产品成本</th></tr></thead><tbody>
       ${result.orders.map((order,index)=>`<tr data-finance-order="${index}">
         <th scope="row">${escape(order.order_no)}</th>
+        <td class="finance-order-meta">${orderFacts(order)}</td>
         <td><details><summary>${escape(order.products.map(product=>product.product_name).filter(Boolean).join('、')||'查看产品明细')}</summary></details></td>
         <td><form class="finance-cost">
           ${costLabel('product_cost','产品成本',order.costs.product_cost)}

@@ -3,7 +3,7 @@ import { isIP } from 'node:net';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { dirname, extname, join, normalize } from 'node:path';
-import { TencentDataStore, TABLES, isPublicRequest, lookupCustomerTracking, shopifyLineSummary, shopifyVariantChoices, shopifyGraphqlErrorDetail, shopifyCustomerInfo, SHOPIFY_IMPORT_START, SHOPIFY_EXPLICIT_ORDER_NUMBERS, shopifySyncEligible, shopifyExtraCostLine, shopifyOrderMoney, beijingOrderDate } from './tencent-data-core.mjs';
+import { TencentDataStore, TABLES, isPublicRequest, lookupCustomerTracking, shopifyLineSummary, shopifyVariantChoices, shopifyGraphqlErrorDetail, shopifyCustomerInfo, SHOPIFY_IMPORT_START, SHOPIFY_EXPLICIT_ORDER_NUMBERS, shopifySyncEligible, shopifyExtraCostLine, shopifyOrderMoney, beijingOrderDate, SHIPPING_START_STEPS, shippingFinancialFields } from './tencent-data-core.mjs';
 
 const PORT = Number(process.env.PORT || 8788);
 const DATA_DIR = process.env.CARGO_PULSE_DATA_DIR || '/var/lib/cargo-pulse/data';
@@ -375,6 +375,52 @@ async function rpc(req, res, name, body, user) {
     const protectedEmails = new Set(['505863160@qq.com', '2548462886@qq.com', '1544264271@qq.com']);
     if (protectedEmails.has(String(target.email || '').toLowerCase())) throw Object.assign(Error('主管和指定跟单账号不能停用'), { status: 400 });
     store.setUserActive(target.id, Boolean(body.active));
+  } else if (name === 'start_order_shipments') {
+    if (req.method!=='POST') throw Object.assign(Error('请使用 POST 请求'),{status:405});
+    if (!order || order.deleted_at) throw Object.assign(Error('订单不存在'),{status:404});
+    if (order.current_step!=='production' || !order.split_shipping) throw Object.assign(Error('订单不在分批发货步骤'),{status:409});
+    const factories=store.all('order_factories').filter(row=>row.order_id===order.id);
+    if(factories.some(row=>!row.completed_at))throw Object.assign(Error('请先分别确认所有工厂完成生产'),{status:400});
+    if(store.all('order_shipments').some(row=>row.order_id===order.id))throw Object.assign(Error('订单已设置分批物流'),{status:409});
+    const batches=body.batches;
+    if(!Array.isArray(batches)||batches.length<2||batches.length>100)throw Object.assign(Error('请填写有效的发货批次'),{status:400});
+    const modes=new Set(['domestic_express','air_freight','domestic_sea','domestic_sea_port','overseas_warehouse']);
+    const shipments=batches.map(batch=>{
+      const batch_name=String(batch?.batch_name||'').trim(), forwarder_name=String(batch?.forwarder_name||'').trim();
+      const {quantity,shipping_mode,sea_region,overseas_method}=batch||{};
+      const date=new Date(batch?.shipped_at||'');
+      if(!batch_name||!forwarder_name||!Number.isSafeInteger(quantity)||quantity<1||!Number.isFinite(+date)||!modes.has(shipping_mode)){
+        throw Object.assign(Error('请完整填写批次名称、数量、发货日期、发货方式和物流商'),{status:400});
+      }
+      const sea=['domestic_sea','domestic_sea_port'].includes(shipping_mode), warehouse=shipping_mode==='overseas_warehouse';
+      if(sea&&!['non_europe','europe'].includes(sea_region))throw Object.assign(Error(batch_name+'：请选择海运区域'),{status:400});
+      if(warehouse&&!['express','truck'].includes(overseas_method))throw Object.assign(Error(batch_name+'：请选择海外仓方式'),{status:400});
+      const air=shipping_mode==='air_freight';
+      const days=air?10:sea?(sea_region==='europe'?14:10):warehouse&&overseas_method==='truck'?5:2;
+      const shipped_at=date.toISOString();
+      return {order_id:order.id,batch_name,quantity,shipping_mode,forwarder_name,shipped_at,step_started_at:shipped_at,
+        sea_region:sea?sea_region:null,overseas_method:warehouse?overseas_method:null,blower_tracking_no:batch.blower_tracking_no||null,
+        current_step:air?'air_pickup':sea?'domestic_customs':'tracking',step_deadline:new Date(+date+days*86400000).toISOString()};
+    });
+    if(shipments.reduce((sum,row)=>sum+row.quantity,0)!==Number(order.quantity))throw Object.assign(Error('各批数量合计必须等于订单数量'),{status:400});
+    const financials=shippingFinancialFields(order,body.financials,shipments.map(row=>row.shipped_at));
+    const started=shipments.map(row=>row.shipped_at).sort()[0], due=shipments.map(row=>row.step_deadline).sort()[0];
+    const active=store.all('order_events').filter(row=>row.order_id===order.id&&!row.completed_at);
+    store.db.exec('BEGIN IMMEDIATE');
+    try{
+      for(const row of shipments){
+        const saved=store.put('order_shipments',row);
+        store.put('order_shipment_events',{shipment_id:saved.id,step_key:row.current_step,started_at:row.shipped_at,deadline_at:row.step_deadline});
+      }
+      for(const row of active)store.put('order_events',{...row,completed_at:started,completed_by:user.id});
+      store.put('order_events',{order_id:order.id,step_key:'batch_shipping',started_at:started,deadline_at:due});
+      store.put('orders',{...order,...financials,current_step:'batch_shipping',shipped_at:started,step_started_at:started,step_deadline:due,updated_at:new Date().toISOString()});
+      store.db.exec('COMMIT');
+    }catch(error){
+      store.db.exec('ROLLBACK');
+      for(const table of ['orders','order_events','order_shipments','order_shipment_events'])store.tableCache.delete(table);
+      throw error;
+    }
   } else if (name === 'transition_order_stage') {
     if (!order || order.deleted_at) throw Object.assign(Error('订单不存在'), { status: 404 });
     if (body.target_current_step && body.target_current_step !== order.current_step) throw Object.assign(Error('订单已推进，请刷新后查看'), { status: 409 });
@@ -395,8 +441,15 @@ async function rpc(req, res, name, body, user) {
     }
     const active = store.all('order_events').filter(row => row.order_id === order.id && !row.completed_at);
     const shipping = body.target_shipping || {};
+    const startingShipment=SHIPPING_START_STEPS.has(order.current_step) &&
+      (body.target_shipping || ['tracking','air_pickup','domestic_customs','batch_shipping'].includes(body.target_next_step));
+    if(startingShipment&&(!shipping.shipping_mode||!shipping.shipped_at||!Number.isFinite(Date.parse(shipping.shipped_at))||body.target_next_step==='batch_shipping')){
+      throw Object.assign(Error('请通过发货表单完成操作'),{status:400});
+    }
+    const financials=startingShipment?shippingFinancialFields(order,body.target_shipping_financials,[shipping.shipped_at]):{};
     const nextOrder = {
       ...order,
+      ...financials,
       ...(body.target_shipping ? { shipped_at: shipping.shipped_at, shipping_mode: shipping.shipping_mode, forwarder_name: shipping.forwarder_name, sea_region: shipping.sea_region || null, overseas_method: shipping.overseas_method || null } : {}),
       ...(body.target_tracking_no ? { tracking_no: body.target_tracking_no } : {}),
       current_step: body.target_next_step,

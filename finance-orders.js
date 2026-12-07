@@ -88,6 +88,7 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
         ${productIndex===0?`<th scope="rowgroup" rowspan="${order.products.length}">
           ${escape(order.order_no)}
           <span class="finance-order-date"><small>下单日期</small>${escape(order.order_date || '—')}</span>
+          ${order.freight_cost!=null?`<span class="finance-order-date"><small>运费（人民币）</small>${escape(order.freight_cost)}</span>`:''}
           ${multi?`<div class="finance-order-total"><span>订单总成本</span><output data-finance-order-total>${escape(order.total_cost??'待填齐')}</output>
             ${legacyTotal==='—'?'':`<small>原整单成本 ${legacyTotal}</small>`}</div>`:''}
         </th>`:''}

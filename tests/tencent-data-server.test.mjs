@@ -45,6 +45,9 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
   store.put('orders', { id: 'second-order', order_no: 'TRACK-2' });
   store.put('orders', {id:'factory-handoff',order_no:'HANDOFF-1',order_date:'2025-01-01',current_step:'business_placed',factory_name:'Factory A'});
   store.put('order_events', {id:'factory-start',order_id:'factory-handoff',step_key:'business_placed'});
+  store.put('orders',{id:'ship-required',order_no:'SHIP-NEW',current_step:'production',blower:'包气泵'});
+  store.put('orders',{id:'ship-before',order_no:'SHIP-OLD',current_step:'production',blower:'包风机'});
+  store.put('orders',{id:'ship-split',order_no:'SHIP-SPLIT',current_step:'production',split_shipping:true,quantity:2});
   store.db.prepare("INSERT INTO records(table_name,record_id,data) VALUES ('orders',?,?)").run('backfill-factory-number',JSON.stringify({
     id:'backfill-factory-number',order_no:'BACKFILL-1',order_date:'2026-12-01',current_step:'production',
     products:[{product_name:'测试城堡',quantity:2},{product_name:'测试帐篷',quantity:1}]
@@ -129,6 +132,34 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
     });
     const followerSession = await followerLogin.json();
     const followerHeaders = { Authorization: `Bearer ${followerSession.access_token}`, 'Content-Type': 'application/json' };
+    const shipRpc=(name,body)=>fetch(baseUrl+'/rest/v1/rpc/'+name,{
+      method:'POST',headers:followerHeaders,body:JSON.stringify(body)
+    });
+    const start='2026-12-06T16:00:00.000Z';
+    const transitionShip=(id,date,financials)=>shipRpc('transition_order_stage',{
+      target_order_id:id,target_current_step:'production',target_next_step:'tracking',target_deadline:'2026-12-09T00:00:00Z',
+      target_shipping:{shipping_mode:'domestic_express',forwarder_name:'测试货代',shipped_at:date},
+      target_shipping_financials:financials
+    });
+    assert.equal((await transitionShip('ship-required',start)).status,400);
+    assert.equal((await transitionShip('ship-required',start,{freight_cost:'10'})).status,400);
+    const shipRow=async id=>(await (await fetch(baseUrl+'/rest/v1/orders?id=eq.'+id,{headers:followerHeaders})).json())[0];
+    assert.equal((await shipRow('ship-required')).current_step,'production');
+    const shippingForm=await (await shipRpc('order_financials',{id:'ship-required',action:'shipping_form'})).json();
+    const financials={freight_cost:'0',equipment:{version:shippingForm.version,items:[{key:shippingForm.rows[0].key,specs:[{quantity:2,watts:400}]}]}};
+    assert.equal((await transitionShip('ship-required',start,financials)).status,200);
+    assert.equal((await shipRow('ship-required')).freight_cost,'0');
+    assert.equal((await transitionShip('ship-before','2026-12-06T15:59:59.000Z')).status,200);
+    const batchForm=await (await shipRpc('order_financials',{id:'ship-split',action:'shipping_form'})).json();
+    const batches=[{batch_name:'第一批',quantity:1,shipping_mode:'domestic_express',forwarder_name:'测试货代',shipped_at:start},
+      {batch_name:'第二批',quantity:1,shipping_mode:'domestic_sea',sea_region:'europe',forwarder_name:'测试货代',shipped_at:'2026-12-08T00:00:00Z'}];
+    assert.equal((await shipRpc('start_order_shipments',{target_order_id:'ship-split',batches})).status,400);
+    assert.equal((await shipRow('ship-split')).current_step,'production');
+    assert.deepEqual(await (await fetch(baseUrl+'/rest/v1/order_shipments?order_id=eq.ship-split',{headers:followerHeaders})).json(),[]);
+    assert.equal((await shipRpc('start_order_shipments',{target_order_id:'ship-split',batches,
+      financials:{freight_cost:'120',equipment:{version:batchForm.version,items:[{key:batchForm.rows[0].key,none:true,specs:[]}]}}})).status,200);
+    assert.equal((await shipRow('ship-split')).current_step,'batch_shipping');
+    assert.equal((await (await fetch(baseUrl+'/rest/v1/order_shipments?order_id=eq.ship-split',{headers:followerHeaders})).json()).length,2);
     const backfilled=await (await fetch(baseUrl+'/rest/v1/orders?id=eq.backfill-factory-number',{headers:followerHeaders})).json();
     const factoryNumber=backfilled[0].factory_order_no;
     assert.match(factoryNumber,/^(?=.*[A-Z])(?=.*\d)[A-Z0-9]{4}$/);
@@ -183,6 +214,10 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
       assert.equal((await fetch(baseUrl+path,{headers:financeHeaders})).status,403,path);
     }
     const financeList=async (query,supplier)=>(await post('finance_orders',financeHeaders,{action:'list',query,supplier})).json();
+    const shippedFinance=(await financeList('SHIP-NEW')).orders[0];
+    assert.equal(shippedFinance.freight_cost,'0');
+    assert.deepEqual(shippedFinance.products[0].equipment.map(({type,quantity,watts})=>({type,quantity,watts})),
+      [{type:'气泵',quantity:2,watts:'400'}]);
     const expectedProduct={product_name:'滑梯',size:'4m\n5m',quantity:2,requirements:'蓝色',blower:'包风机',factory_name:'工厂一',
       supplier:'工厂一',blower_count:2,blower_count_incomplete:false,equipment_excluded:false,
       equipment:[{product_name:'滑梯',type:'风机',quantity:null,watts:null}],
@@ -191,7 +226,7 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
     const [{product_cost_rows:singleCosts,...single}] = (await financeList('FIN-')).orders;
     assert.equal(singleCosts.length,1);
     assert.deepEqual(singleCosts[0].costs,{product_cost:null,blower_cost:null});
-    assert.deepEqual(single,{id:'finance-order',order_no:'FIN-1',order_date:'2026-12-01',
+    assert.deepEqual(single,{id:'finance-order',order_no:'FIN-1',order_date:'2026-12-01',freight_cost:null,
       suppliers:['工厂一'],blower_count:2,blower_count_incomplete:false,
       equipment:[{product_name:'滑梯',type:'风机',quantity:null,watts:null}],products:[expectedProduct],
       costs:{product_cost:null,blower_cost:null},total_cost:null,uses_product_costs:false});

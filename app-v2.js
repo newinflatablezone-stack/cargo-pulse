@@ -624,6 +624,97 @@ function equipmentSpecFields(spec={}){
  </div>`;
 }
 
+function mountShippingEquipment(fields,rows,onRemove){
+ const editable=rows.filter(row=>!row.excluded);
+ if(!editable.length){fields.textContent='订单注明无需气泵／风机。';return ()=>[]}
+ fields.innerHTML=editable.map(row=>`<section class="order-equipment-line" data-equipment-line>
+  <strong>${esc(row.product_name||'产品')}${row.type?' · '+esc(row.type):''}</strong>
+  ${row.type?'':`<label class="shipping-no-equipment"><input type="checkbox" data-no-equipment ${row.none?'checked':''}> 此产品无需气泵／风机</label>`}
+  <div data-equipment-specs>${(row.specs.length?row.specs:[{}]).map(equipmentSpecFields).join('')}</div>
+  <button type="button" class="secondary" data-add-spec>添加一组</button>
+ </section>`).join('');
+ const controls=[...fields.querySelectorAll('[data-equipment-line]')].map((line,index)=>{
+  const specs=line.querySelector('[data-equipment-specs]'), add=line.querySelector('[data-add-spec]'), none=line.querySelector('[data-no-equipment]');
+  add.onclick=()=>{
+   if(specs.childElementCount>=100)return;
+   specs.insertAdjacentHTML('beforeend',equipmentSpecFields());
+   specs.lastElementChild.querySelector('input').focus();
+  };
+  specs.onclick=event=>{
+   const spec=event.target.closest('[data-remove-spec]')?.closest('.order-equipment-spec');
+   if(spec){spec.remove();onRemove?.()}
+  };
+  if(none){
+   none.onchange=()=>{
+    specs.hidden=add.hidden=none.checked;
+    for(const input of specs.querySelectorAll('input'))input.disabled=none.checked;
+   };
+   none.onchange();
+  }
+  return {key:editable[index].key,specs,none};
+ });
+ return ()=>controls.map(({key,specs,none})=>({
+  key,none:Boolean(none?.checked),specs:none?.checked?[]:[...specs.children].map(spec=>({
+   quantity:spec.querySelector('[name=quantity]').value,watts:spec.querySelector('[name=watts]').value
+  })).filter(spec=>spec.quantity||spec.watts)
+ }));
+}
+
+const SHIPPING_FINANCIAL_START='2026-12-07';
+
+function shippingFinancialSection(){
+ return `<fieldset class="shipping-financials" data-shipping-financials hidden disabled>
+  <h3>发货资料</h3>${orderMoneyInput('freight_cost','运费（人民币）','')}
+  <h4>气泵／风机 *</h4><div data-equipment-fields></div><p role="status"></p>
+ </fieldset>`;
+}
+
+function prepareShippingFinancials(form,order){
+ const panel=form.querySelector('[data-shipping-financials]'), input=form.elements.freight_cost;
+ const status=panel.querySelector('[role=status]');
+ const required=()=>[...form.querySelectorAll('[name=shipped_at],[name=batch_shipped_at]')]
+  .some(date=>date.value>=SHIPPING_FINANCIAL_START);
+ let loading,details;
+ const ensure=()=>{
+  if(!loading){
+   input.disabled=true;
+   status.textContent='正在读取发货资料…';
+   loading=orderFinancialRequest(order.id,'shipping_form').then(result=>{
+    input.value=result.freight_cost??'';
+    details={version:result.version,read:mountShippingEquipment(panel.querySelector('[data-equipment-fields]'),result.rows)};
+    status.textContent='';
+   }).catch(error=>{
+    loading=null;
+    status.textContent=error.message||'读取发货资料失败，请重试。';
+    throw error;
+   }).finally(()=>{input.disabled=panel.hidden});
+  }
+  return loading;
+ };
+ const sync=()=>{
+  panel.hidden=!required();
+  panel.disabled=panel.hidden;
+  input.required=!panel.hidden;
+  if(panel.hidden){input.disabled=true;return}
+  if(details)input.disabled=false;
+  else void ensure().catch(()=>{});
+ };
+ form.addEventListener('change',event=>{
+  if(event.target.matches('[name=shipped_at],[name=batch_shipped_at]'))sync();
+ });
+ sync();
+ return {sync,async read(){
+  if(!required())return null;
+  await ensure();
+  if(!input.value.trim()||!input.reportValidity())throw Error('请填写运费（人民币）');
+  const items=details.read();
+  if(items.some(item=>!item.none&&(!item.specs.length||item.specs.some(spec=>!spec.quantity||!spec.watts)))){
+   throw Error('请为每个产品填写气泵／风机的数量和功率（W）');
+  }
+  return {freight_cost:input.value,equipment:{version:details.version,items}};
+ }};
+}
+
 async function openOrderEquipment(button,order){
  const dialog=$('#orderDialog');
  const activeUser=session?.user?.id;
@@ -637,35 +728,8 @@ async function openOrderEquipment(button,order){
   const loaded=await orderFinancialRequest(order.id,'equipment');
   let version=loaded.version;
   if(!dialog.open||!form.isConnected)return;
-  const editable=loaded.rows.filter(row=>!row.excluded);
   status.textContent='';
-  fields.innerHTML=editable.map(row=>`<section class="order-equipment-line" data-equipment-line>
-     <strong>${esc(row.product_name||'产品')}${row.type?' · '+esc(row.type):''}</strong>
-     <div data-equipment-specs>${(row.specs.length?row.specs:[{}]).map(equipmentSpecFields).join('')}</div>
-     <button type="button" class="secondary" data-add-spec>添加一组</button>
-    </section>`).join('');
-  if(!editable.length){
-   status.textContent='订单注明无需配件';
-   return;
-  }
-  const controls=[...fields.querySelectorAll('[data-equipment-line]')].map((line,index)=>{
-   const {key}=editable[index];
-   const specs=line.querySelector('[data-equipment-specs]');
-   line.querySelector('[data-add-spec]').onclick=()=>{
-    if(specs.childElementCount>=100)return;
-    specs.insertAdjacentHTML('beforeend',equipmentSpecFields());
-    specs.lastElementChild.querySelector('input').focus();
-   };
-   specs.onclick=event=>{
-    const entry=event.target.closest('[data-remove-spec]')?.closest('.order-equipment-spec');
-    if(entry){entry.remove();void saveChanges()}
-   };
-   return {key,specs};
-  });
-  const readItems=()=>controls.map(({key,specs})=>({key,specs:[...specs.children].map(spec=>({
-     quantity:spec.querySelector('[name=quantity]').value,
-     watts:spec.querySelector('[name=watts]').value
-  })).filter(spec=>spec.quantity||spec.watts)}));
+  const readItems=mountShippingEquipment(fields,loaded.rows,()=>void saveChanges());
   let committed=JSON.stringify(readItems());
   let pending;
   async function flushChanges(){
@@ -691,7 +755,7 @@ async function openOrderEquipment(button,order){
      const summary=equipmentSummary(saved.summary);
      const renderedButton=button.isConnected?button:document.querySelector(`[data-order="${CSS.escape(String(order.id))}"] [data-order-equipment]`);
      if(renderedButton){
-      renderedButton.textContent=summary;
+      renderedButton.textContent=summary||'气泵／风机';
       renderedButton.title=summary||'填写气泵／风机';
      }
     }catch(error){status.textContent=error.message||'保存失败，请重试。';return false}
@@ -722,23 +786,14 @@ async function openOrderEquipment(button,order){
 }
 
 function orderListAmountRow(order){
- if(order.deleted_at||isSupervisor())return '';
- const freight=profile?.role==='follower';
- const salesperson=profile?.role==='business'&&(isOrderSalesperson(order)||
-  (order.current_step==='sales_supplement'&&order.shopify_order_id));
- if(!freight&&!salesperson)return '';
+ if(order.deleted_at||isSupervisor()||profile?.role!=='business')return '';
+ if(!isOrderSalesperson(order)&&!(order.current_step==='sales_supplement'&&order.shopify_order_id))return '';
  const created=new Date(order.created_at);
  const date=order.order_date?.slice(0,10)||(Number.isFinite(+created)?singaporeToday(created):'');
  if(date<ORDER_LIST_AMOUNT_START)return '';
- const field=freight?'freight_cost':'order_total_usd';
- const amount=order[field];
- const equipment=freight&&order.equipment_available;
- const summary=equipment?equipmentSummary(order.equipment_summary):'';
- return `<div class="order-list-amount${freight?' order-list-freight':''}">${amount!=null&&amount!==''?filledOrderListAmount(field,amount):
-  `<form data-fill-order-amount="${field}">${freight?orderMoneyInput(field,ORDER_LIST_AMOUNT_LABELS[field],null):salesOrderAmountField(order,true,true)+'<button class="secondary" type="submit">保存</button>'}</form>`}<p role="status"></p>
-  ${equipment?`<div class="order-list-equipment"><span>气泵／风机<sup aria-hidden="true">*</sup></span>
-    <button class="secondary" type="button" data-order-equipment title="${esc(summary||'填写气泵／风机')}" aria-label="编辑气泵／风机，必填">${esc(summary)}</button>
-  </div>`:''}</div>`;
+ const amount=order.order_total_usd;
+ return `<div class="order-list-amount">${amount!=null&&amount!==''?filledOrderListAmount('order_total_usd',amount):
+  `<form data-fill-order-amount="order_total_usd">${salesOrderAmountField(order,true,true)}<button class="secondary" type="submit">保存</button></form>`}<p role="status"></p></div>`;
 }
 
 function bindFreightAutosave(form,input,save){
@@ -750,13 +805,6 @@ function bindFreightAutosave(form,input,save){
 }
 
 function bindOrderListAmounts(){
- document.querySelectorAll('[data-order-equipment]').forEach(button=>{
-  button.onclick=event=>{
-   event.stopPropagation();
-   const order=orders.find(item=>String(item.id)===button.closest('[data-order]').dataset.order);
-   if(order)void openOrderEquipment(button,order);
-  };
- });
  document.querySelectorAll('[data-fill-order-amount]').forEach(form=>{
   form.onclick=event=>event.stopPropagation();
   const field=form.dataset.fillOrderAmount;
@@ -771,20 +819,19 @@ function bindOrderListAmounts(){
    if(button)button.disabled=true;
    status.textContent='';
    try{
-    const result=await orderFinancialRequest(id,field==='freight_cost'?'fill_freight':'fill_total',{[field]:input.value});
+    const result=await orderFinancialRequest(id,'fill_total',{[field]:input.value});
     if(session?.user?.id!==activeUser)return;
     const order=orders.find(item=>String(item.id)===id);
     if(order)order[field]=result[field];
     const renderedForm=form.isConnected?form:document.querySelector(`[data-order="${CSS.escape(id)}"] [data-fill-order-amount="${field}"]`);
     if(!renderedForm)return;
-    renderedForm.parentElement.querySelector('[role=status]').textContent=field==='freight_cost'?'':result.already_saved?'已显示最新金额':'已保存';
+    renderedForm.parentElement.querySelector('[role=status]').textContent=result.already_saved?'已显示最新金额':'已保存';
     renderedForm.insertAdjacentHTML('beforebegin',filledOrderListAmount(field,result[field]));
     renderedForm.remove();
    }catch(error){status.textContent=error.message||'保存失败，请重试。'}
    finally{input.readOnly=false;if(button)button.disabled=false}
   }
-  if(field==='freight_cost')bindFreightAutosave(form,input,save);
-  else form.onsubmit=event=>{event.preventDefault();void save()};
+  form.onsubmit=event=>{event.preventDefault();void save()};
  });
 }
 
@@ -804,6 +851,7 @@ async function mountOrderFinancials(dialog,order){
   return;
  }
  const freight=profile?.role==='follower';
+ if(freight&&!order.shipped_at)return;
  if(!freight&&!isOrderSalesperson(order))return;
  const field=freight?'freight_cost':'order_total_usd';
  const form=document.createElement('form');
@@ -813,6 +861,14 @@ async function mountOrderFinancials(dialog,order){
  const button=form.querySelector('button'),input=form.elements[field],status=form.querySelector('[role=status]');
  detail.append(form);
  if(freight){
+  if(order.equipment_available||order.equipment_summary?.length){
+   const equipmentButton=document.createElement('button');
+   equipmentButton.type='button';
+   equipmentButton.className='secondary';
+   equipmentButton.textContent=equipmentSummary(order.equipment_summary)||'气泵／风机';
+   equipmentButton.onclick=()=>openOrderEquipment(equipmentButton,order);
+   status.before(equipmentButton);
+  }
   input.disabled=true;
   try{
    const result=await orderFinancialRequest(order.id,'freight');
@@ -834,9 +890,7 @@ async function mountOrderFinancials(dialog,order){
    order[field]=result[field];
    const listRow=document.querySelector(`[data-order="${CSS.escape(String(order.id))}"] .order-list-amount`);
    if(listRow){
-    const equipmentControl=listRow.querySelector('.order-list-equipment');
     listRow.innerHTML=filledOrderListAmount(field,result[field]);
-    if(equipmentControl)listRow.append(equipmentControl);
    }
    status.textContent='已保存';
   }catch(error){status.textContent=error.message||'保存失败，请重试。'}
@@ -1077,7 +1131,7 @@ async function completeStage(o,next,extra={},fixedDue=null,operationDate=null){
    if(/\[rollback-count:\d+\]/.test(String(active.note||'')))await api('/rest/v1/order_events?id=in.('+duplicate.map(x=>x.id).join(',')+')',{method:'DELETE'});
    else{await refresh();throw Error('该步骤已经发生过，系统已阻止重复执行')}
   }
-  const transition=await api('/rest/v1/rpc/transition_order_stage',{method:'POST',body:JSON.stringify({target_order_id:o.id,target_current_step:o.current_step,target_next_step:next.key,target_deadline:due,target_shipping:extra.shipping_mode?extra:null,target_tracking_no:(o.current_step==='tracking'||extra.shipping_mode==='air_freight')?(extra.tracking_no||null):null})});
+  const transition=await api('/rest/v1/rpc/transition_order_stage',{method:'POST',body:JSON.stringify({target_order_id:o.id,target_current_step:o.current_step,target_next_step:next.key,target_deadline:due,target_shipping:extra.shipping_mode?extra:null,target_shipping_financials:extra.financials??null,target_tracking_no:(o.current_step==='tracking'||extra.shipping_mode==='air_freight')?(extra.tracking_no||null):null})});
   if(o.current_step==='business_placed'){if(cfg.backend==='tencent-v1')return;occurredAt=transition.started_at;due=transition.deadline_at}
   const stageNumber=(extra.stage_tracking_no||extra.tracking_no||'').trim();
   const orderPatch={current_step:next.key,step_started_at:occurredAt,step_deadline:due,rollback_used:false,updated_at:new Date().toISOString()};
@@ -1119,14 +1173,14 @@ function reopenUpdatedOrder(orderId){
 }
 function openAbnormalNote(o,detailDialog){let d=$('#orderDialog');d.innerHTML=`<form id="abnormalNoteForm"><button class="x" type="button">×</button><p class="kicker">ORDER NOTE</p><h2>订单备注</h2><label>跟进情况<textarea name="abnormal_note" maxlength="1000" placeholder="填写订单情况、处理进度或下一步安排">${esc(o.abnormal_note||'')}</textarea></label><p class="error"></p><button class="primary">保存备注</button></form>`;d.showModal();const form=d.querySelector('form');d.querySelector('.x').onclick=()=>d.close();form.onsubmit=async e=>{e.preventDefault();try{const note=String(new FormData(form).get('abnormal_note')||'').trim();await api('/rest/v1/orders?id=eq.'+o.id,{method:'PATCH',body:JSON.stringify({abnormal_note:note||null,updated_at:new Date().toISOString()})});d.close();detailDialog.close();await refresh();reopenUpdatedOrder(o.id)}catch(x){form.querySelector('.error').textContent=x.message}}}
 function openFactoryCompletion(o,rowId,detailDialog){const row=factoryRecords.find(x=>x.id===rowId);if(!row)return;let d=$('#orderDialog'),today=new Date().toISOString().slice(0,10);d.innerHTML=`<form id="factoryCompletionForm"><button class="x" type="button">×</button><p class="kicker">FACTORY COMPLETE</p><h2>确认“${esc(row.factory_name)}”完成生产</h2><p class="form-note">只结束该工厂的生产计时；全部工厂完成后，才能统一完成生产并发货。</p><label>实际完成日期 *<input name="operation_date" type="date" value="${today}" required></label><p class="error"></p><button class="primary">确认该工厂完成</button></form>`;d.showModal();const form=d.querySelector('form');d.querySelector('.x').onclick=()=>d.close();form.onsubmit=async e=>{e.preventDefault();try{const completedAt=operationDateValue(new FormData(form).get('operation_date'));await api('/rest/v1/order_factories?id=eq.'+rowId,{method:'PATCH',body:JSON.stringify({completed_at:completedAt,completed_by:session.user.id,updated_at:new Date().toISOString()})});d.close();detailDialog.close();await refresh();reopenUpdatedOrder(o.id)}catch(x){form.querySelector('.error').textContent=x.message}}}
-async function advanceOrder(o,detailDialog){const [latest]=await api('/rest/v1/orders?id=eq.'+o.id+'&select=*');if(!latest){detailDialog.close();await refresh();return}if(latest.current_step!==o.current_step){detailDialog.close();await refresh();reopenUpdatedOrder(o.id);return}const active=await api('/rest/v1/order_events?order_id=eq.'+o.id+'&completed_at=is.null&select=step_key');if(active.length!==1||active[0].step_key!==latest.current_step){await repairStuckRollback(latest);detailDialog.close();await refresh();reopenUpdatedOrder(o.id);return}if(latest.current_step==='production'&&latest.split_shipping&&shipmentFeatureReady)return openBatchShippingSetup(latest,detailDialog);if(['production','ready_to_ship','shipping_selection'].includes(latest.current_step))return openShippingSetup(latest,detailDialog);if(latest.current_step==='tracking')return openTrackingSetup(latest,detailDialog);return openStageCompletion(latest,detailDialog)}
+async function advanceOrder(o,detailDialog){const [latest]=await api('/rest/v1/orders?id=eq.'+o.id+'&select=*');if(!latest){detailDialog.close();await refresh();return}if(latest.current_step!==o.current_step){detailDialog.close();await refresh();reopenUpdatedOrder(o.id);return}const active=await api('/rest/v1/order_events?order_id=eq.'+o.id+'&completed_at=is.null&select=step_key');if(active.length!==1||active[0].step_key!==latest.current_step){await repairStuckRollback(latest);detailDialog.close();await refresh();reopenUpdatedOrder(o.id);return}if(latest.current_step==='production'&&latest.split_shipping&&shipmentFeatureReady)return openBatchShippingSetup(latest,detailDialog);if(['production','production_shipping','ready_to_ship','shipping_selection'].includes(latest.current_step))return openShippingSetup(latest,detailDialog);if(latest.current_step==='tracking')return openTrackingSetup(latest,detailDialog);return openStageCompletion(latest,detailDialog)}
 async function openStageCompletion(o,detailDialog){let d=$('#orderDialog'),factoryOrder=o.current_step==='business_placed',today=factoryOrder?singaporeToday():new Date().toISOString().slice(0,10),numberStage=['ocean_tracking','last_mile_tracking'].includes(o.current_step);d.innerHTML=`<form id="stageDateForm"><button class="x" type="button">×</button><p class="kicker">STAGE ACTION</p><h2>${factoryOrder?'确认已向工厂下单':numberStage?STEP_LABELS[o.current_step]+'并进入下一步':'完成“'+STEP_LABELS[o.current_step]+'”'}</h2><p class="form-note">${numberStage?'保存单号后将立即进入“'+STEP_LABELS[nextStep(o,o.current_step).key]+'”，并从操作日期开始该阶段计时。':'确认实际完成后，才会进入下一阶段并重新独立计时。'}</p><div class="${numberStage?'grid':''}">${numberStage?`<label>${STEP_LABELS[o.current_step]} *<input name="stage_tracking_no" required autofocus></label>`:''}<label>操作日期 *<input name="operation_date" type="date" value="${today}" ${factoryOrder?'readonly':''} required></label>${factoryOrder&&o.factory_order_no?`<label>工厂单号<input value="${esc(o.factory_order_no)}" readonly></label>`:''}</div><p class="error"></p>${factoryOrder?'<button type="button" class="secondary" data-download-factory-order>下载工厂下单表</button> ':''}<button class="primary">${factoryOrder?'确认下单并移入进行中':numberStage?'保存单号并进入下一步':'确认完成并进入下一步'}</button></form>`;d.showModal();const form=d.querySelector('form');d.querySelector('.x').onclick=()=>d.close();if(factoryOrder)bindFactoryOrderDownload(form,o);form.onsubmit=async e=>{e.preventDefault();try{const values=new FormData(form),operationDate=operationDateValue(values.get('operation_date')),next=nextStep(o,o.current_step);if(numberStage){const number=String(values.get('stage_tracking_no')||'').trim();if(!number)throw Error('请填写本阶段单号');await completeStage(o,next,{stage_tracking_no:number},null,operationDate)}else{const fixedDue=o.current_step==='rendering'?deadline(11,new Date(o.order_date+'T00:00:00')):null;await completeStage(o,next,{},fixedDue,operationDate)}d.close();detailDialog.close();if(factoryOrder)showOrderStatusAfterChange('active');await refresh();if(!factoryOrder)reopenUpdatedOrder(o.id)}catch(x){form.querySelector('.error').textContent=x.message}}}
 function batchRowFields(index,o){const forwarders=partners.filter(p=>p.kind==='forwarder');return `<div class="batch-config-row" data-batch-row><button type="button" class="remove-batch" aria-label="删除本批">×</button><label>批次名称 *<input name="batch_name" value="第${index}批" required></label><label>数量 *<input name="batch_quantity" type="number" min="1" max="${o.quantity}" required></label><label>实际发货日期 *<input name="batch_shipped_at" type="date" value="${singaporeToday()}" required></label><label>发货方式 *<select name="batch_shipping_mode" required><option value="">请选择</option><option value="domestic_express">国内快递</option><option value="air_freight">国内空运</option><option value="domestic_sea">国内发海运</option><option value="domestic_sea_port">国内海运到港</option><option value="overseas_warehouse">海外仓发货</option></select></label><label>物流商 / 货代 *<input name="batch_forwarder_name" list="batchForwarders" required></label><label>海运区域<select name="batch_sea_region"><option value="">不适用</option><option value="non_europe">美国</option><option value="europe">非美国</option></select></label><label>海外仓方式<select name="batch_overseas_method"><option value="">不适用</option><option value="express">快递</option><option value="truck">卡派</option></select></label>${String(o.blower||'').trim()?'<label>风机单号（不计时）<input name="batch_blower_tracking_no"></label>':''}</div>`}
-function openBatchShippingSetup(o,detailDialog){if(!allFactoriesCompleted(o)){alert('请先分别确认所有工厂完成生产。');return}let d=$('#orderDialog'),forwarders=partners.filter(p=>p.kind==='forwarder');d.innerHTML=`<form id="batchShippingForm"><button class="x" type="button">×</button><p class="kicker">SPLIT SHIPMENTS</p><h2>设置分批物流</h2><p class="form-note">每一批立即进入自己的物流流程并独立计时；任意一批超时，整张订单都会异常。各批数量合计必须等于订单数量 ${o.quantity}。</p><div id="batchRows">${batchRowFields(1,o)}${batchRowFields(2,o)}</div><button type="button" id="addBatch" class="secondary">＋ 添加一批</button><datalist id="batchForwarders">${forwarders.map(p=>`<option value="${esc(p.name)}">`).join('')}</datalist><p class="error"></p><button class="primary">确认分批发货并开始计时</button></form>`;d.showModal();const form=d.querySelector('form'),rows=d.querySelector('#batchRows');const bindRemove=()=>rows.querySelectorAll('.remove-batch').forEach(b=>b.onclick=()=>{if(rows.children.length<=2)return alert('分批发货至少需要两批');b.closest('[data-batch-row]').remove()});bindRemove();d.querySelector('#addBatch').onclick=()=>{rows.insertAdjacentHTML('beforeend',batchRowFields(rows.children.length+1,o));bindRemove()};d.querySelector('.x').onclick=()=>d.close();form.onsubmit=async e=>{e.preventDefault();try{const configs=[...rows.querySelectorAll('[data-batch-row]')].map(row=>{const get=n=>row.querySelector('[name="'+n+'"]')?.value?.trim()||'';return {batch_name:get('batch_name'),quantity:Number(get('batch_quantity')),shipped_at:new Date(get('batch_shipped_at')+'T00:00:00+08:00').toISOString(),shipping_mode:get('batch_shipping_mode'),forwarder_name:get('batch_forwarder_name'),sea_region:get('batch_sea_region')||null,overseas_method:get('batch_overseas_method')||null,blower_tracking_no:get('batch_blower_tracking_no')||null}});if(configs.some(x=>!x.batch_name||!x.quantity||!x.shipping_mode||!x.forwarder_name))throw Error('请完整填写每一批的名称、数量、发货方式和物流商');if(configs.reduce((n,x)=>n+x.quantity,0)!==Number(o.quantity))throw Error('各批数量合计必须等于订单数量 '+o.quantity);for(const x of configs){if(['domestic_sea','domestic_sea_port'].includes(x.shipping_mode)&&!x.sea_region)throw Error(x.batch_name+'：请选择海运区域');if(x.shipping_mode==='overseas_warehouse'&&!x.overseas_method)throw Error(x.batch_name+'：请选择海外仓方式');const next=nextShipping(x);x.current_step=next.key;x.step_started_at=x.shipped_at;x.step_deadline=deadline(next.days,new Date(x.shipped_at));x.order_id=o.id}const created=await api('/rest/v1/order_shipments',{method:'POST',body:JSON.stringify(configs)});await api('/rest/v1/order_shipment_events',{method:'POST',body:JSON.stringify(created.map(x=>({shipment_id:x.id,step_key:x.current_step,started_at:x.step_started_at,deadline_at:x.step_deadline})))});const started=configs.map(x=>x.shipped_at).sort()[0],due=configs.map(x=>x.step_deadline).filter(Boolean).sort()[0],active=await api('/rest/v1/order_events?order_id=eq.'+o.id+'&completed_at=is.null&select=id');if(active.length)await api('/rest/v1/order_events?id=eq.'+active[0].id,{method:'PATCH',body:JSON.stringify({completed_at:started,completed_by:session.user.id})});await api('/rest/v1/order_events',{method:'POST',body:JSON.stringify({order_id:o.id,step_key:'batch_shipping',started_at:started,deadline_at:due})});await api('/rest/v1/orders?id=eq.'+o.id,{method:'PATCH',body:JSON.stringify({current_step:'batch_shipping',step_started_at:started,step_deadline:due,shipped_at:started,updated_at:new Date().toISOString()})});d.close();detailDialog.close();await refresh();reopenUpdatedOrder(o.id)}catch(x){form.querySelector('.error').textContent=x.message}}}
+function openBatchShippingSetup(o,detailDialog){if(!allFactoriesCompleted(o)){alert('请先分别确认所有工厂完成生产。');return}let d=$('#orderDialog'),forwarders=partners.filter(p=>p.kind==='forwarder');d.innerHTML=`<form id="batchShippingForm"><button class="x" type="button">×</button><p class="kicker">SPLIT SHIPMENTS</p><h2>设置分批物流</h2><p class="form-note">每一批立即进入自己的物流流程并独立计时；任意一批超时，整张订单都会异常。各批数量合计必须等于订单数量 ${o.quantity}。</p><div id="batchRows">${batchRowFields(1,o)}${batchRowFields(2,o)}</div><button type="button" id="addBatch" class="secondary">＋ 添加一批</button>${shippingFinancialSection()}<datalist id="batchForwarders">${forwarders.map(p=>`<option value="${esc(p.name)}">`).join('')}</datalist><p class="error"></p><button class="primary">确认分批发货并开始计时</button></form>`;d.showModal();const form=d.querySelector('form'),rows=d.querySelector('#batchRows'),financials=prepareShippingFinancials(form,o);const bindRemove=()=>rows.querySelectorAll('.remove-batch').forEach(b=>b.onclick=()=>{if(rows.children.length<=2)return alert('分批发货至少需要两批');b.closest('[data-batch-row]').remove();financials.sync()});bindRemove();d.querySelector('#addBatch').onclick=()=>{rows.insertAdjacentHTML('beforeend',batchRowFields(rows.children.length+1,o));bindRemove();financials.sync()};d.querySelector('.x').onclick=()=>d.close();form.onsubmit=async e=>{e.preventDefault();try{const configs=[...rows.querySelectorAll('[data-batch-row]')].map(row=>{const get=n=>row.querySelector('[name="'+n+'"]')?.value?.trim()||'';return {batch_name:get('batch_name'),quantity:Number(get('batch_quantity')),shipped_at:new Date(get('batch_shipped_at')+'T00:00:00+08:00').toISOString(),shipping_mode:get('batch_shipping_mode'),forwarder_name:get('batch_forwarder_name'),sea_region:get('batch_sea_region')||null,overseas_method:get('batch_overseas_method')||null,blower_tracking_no:get('batch_blower_tracking_no')||null}});if(configs.some(x=>!x.batch_name||!x.quantity||!x.shipping_mode||!x.forwarder_name))throw Error('请完整填写每一批的名称、数量、发货方式和物流商');if(configs.reduce((n,x)=>n+x.quantity,0)!==Number(o.quantity))throw Error('各批数量合计必须等于订单数量 '+o.quantity);for(const x of configs){if(['domestic_sea','domestic_sea_port'].includes(x.shipping_mode)&&!x.sea_region)throw Error(x.batch_name+'：请选择海运区域');if(x.shipping_mode==='overseas_warehouse'&&!x.overseas_method)throw Error(x.batch_name+'：请选择海外仓方式');const next=nextShipping(x);x.current_step=next.key;x.step_started_at=x.shipped_at;x.step_deadline=deadline(next.days,new Date(x.shipped_at));x.order_id=o.id}const shippingFinancials=await financials.read();await api('/rest/v1/rpc/start_order_shipments',{method:'POST',body:JSON.stringify({target_order_id:o.id,batches:configs,financials:shippingFinancials})});d.close();detailDialog.close();await refresh();reopenUpdatedOrder(o.id)}catch(x){form.querySelector('.error').textContent=x.message}}}
 async function syncParentFromShipments(orderId){const rows=await api('/rest/v1/order_shipments?order_id=eq.'+orderId+'&select=*'),active=rows.filter(x=>!x.completed_at);if(!rows.length)return;if(!active.length){const done=rows.map(x=>x.completed_at).sort().at(-1)||new Date().toISOString(),patch={current_step:'completed',step_started_at:done,step_deadline:null,status:'delivered',updated_at:new Date().toISOString()},forwarderPaid=forwarderPaymentReady?completionPaymentChoice():null;if(forwarderPaid!==null)patch.forwarder_paid=forwarderPaid;await api('/rest/v1/orders?id=eq.'+orderId,{method:'PATCH',body:JSON.stringify(patch)});await api('/rest/v1/order_events?order_id=eq.'+orderId+'&step_key=eq.batch_shipping&completed_at=is.null',{method:'PATCH',body:JSON.stringify({completed_at:done,completed_by:session.user.id})})}else{const due=active.map(x=>x.step_deadline).filter(Boolean).sort()[0]||null;await api('/rest/v1/orders?id=eq.'+orderId,{method:'PATCH',body:JSON.stringify({current_step:'batch_shipping',step_deadline:due,updated_at:new Date().toISOString()})})}}
 function shipmentTrackingField(row){if(['ocean_tracking','ocean_transit'].includes(row.current_step))return 'ocean_tracking_no';if(['last_mile_tracking','last_mile'].includes(row.current_step))return 'last_mile_tracking_no';return 'tracking_no'}
 function openShipmentAction(o,rowId,detailDialog){const row=shipmentRecords.find(x=>x.id===rowId);if(!row)return;const field=shipmentTrackingField(row),saved=String(row[field]||''),numberOnly=['ocean_transit','last_mile'].includes(row.current_step)&&!saved,trackingAdvance=row.current_step==='tracking',needNumber=numberOnly||trackingAdvance,today=new Date().toISOString().slice(0,10);let d=$('#orderDialog');d.innerHTML=`<form id="shipmentActionForm"><button class="x" type="button">×</button><p class="kicker">BATCH · ${esc(row.batch_name)}</p><h2>${needNumber?'填写'+STEP_LABELS[row.current_step]+'单号':row.current_step==='completed'?'本批次已完成':row.current_step==='ocean_transit'&&row.shipping_mode==='domestic_sea_port'?'确认到港':'确认完成'+STEP_LABELS[row.current_step]}</h2><p class="form-note">${numberOnly?'本次只保存单号并开始本阶段计时，不会进入下一步。':trackingAdvance?'填写单号后进入等待送达并开始新计时。':'确认后才进入下一步。'}</p>${needNumber?`<label>单号 *<input name="tracking_no" required autofocus></label>`:saved?`<p class="saved-stage-number">已填单号：<b>${esc(saved)}</b></p>`:''}<label>操作日期 *<input name="operation_date" type="date" value="${today}" required></label><p class="error"></p><button class="primary">${numberOnly?'保存单号并开始计时':trackingAdvance?'保存并进入等待送达':row.current_step==='ocean_transit'&&row.shipping_mode==='domestic_sea_port'?'确认到港并完成本批次':'确认完成并进入下一步'}</button></form>`;d.showModal();const form=d.querySelector('form');d.querySelector('.x').onclick=()=>d.close();form.onsubmit=async e=>{e.preventDefault();try{const f=new FormData(form),at=operationDateValue(f.get('operation_date')),number=String(f.get('tracking_no')||'').trim();if(needNumber&&!number)throw Error('请填写单号');if(numberOnly){const days=row.current_step==='ocean_transit'?oceanTransitDays(row):7,due=deadline(days,new Date(at));await api('/rest/v1/order_shipments?id=eq.'+row.id,{method:'PATCH',body:JSON.stringify({[field]:number,step_started_at:at,step_deadline:due,updated_at:new Date().toISOString()})})}else{const next=nextStep(row,row.current_step),completed=next.key==='completed',due=completed?null:deadline(next.days,new Date(at)),patch={...trackingFieldsOnEntry(next.key),current_step:next.key,step_started_at:at,step_deadline:due,updated_at:new Date().toISOString(),...(trackingAdvance?{tracking_no:number}:{}),...(completed?{completed_at:at}:{})};await api('/rest/v1/order_shipments?id=eq.'+row.id,{method:'PATCH',body:JSON.stringify(patch)});await Promise.allSettled([api('/rest/v1/order_shipment_events?shipment_id=eq.'+row.id+'&completed_at=is.null',{method:'PATCH',body:JSON.stringify({completed_at:at,completed_by:session.user.id,note:needNumber?TRACKING_NOTE_PREFIX+number:null})}),api('/rest/v1/order_shipment_events',{method:'POST',body:JSON.stringify({shipment_id:row.id,step_key:next.key,started_at:at,deadline_at:due})})])}await syncParentFromShipments(o.id);d.close();detailDialog.close();await refresh();reopenUpdatedOrder(o.id)}catch(x){form.querySelector('.error').textContent=x.message}}}
-function openShippingSetup(o,detailDialog){if(o.current_step==='production'&&!allFactoriesCompleted(o)){alert('请先分别确认所有工厂完成生产，再统一完成生产并发货。');return}let d=$('#orderDialog'),forwarders=partners.filter(p=>p.kind==='forwarder');d.innerHTML=`<form id="shippingForm"><button class="x" type="button">×</button><p class="kicker">SHIPPING SETUP</p><h2>${o.current_step==='production'?'完成生产并发货':'选择物流并开始发货'}</h2><p class="form-note">保存后将完成“${STEP_LABELS[o.current_step]}”，记录发货交接，并在同一时刻立即进入有截止日期的下一阶段。</p><div class="grid"><label>操作／实际发货日期 *<input name="shipped_at" type="date" value="${singaporeToday(o.shipped_at?new Date(o.shipped_at):new Date())}" required></label><label>发货方式 *<select name="shipping_mode" required><option value="" disabled ${!o.shipping_mode?'selected':''}>请选择</option><option value="domestic_express" ${o.shipping_mode==='domestic_express'?'selected':''}>国内快递</option><option value="air_freight" ${o.shipping_mode==='air_freight'?'selected':''}>国内空运</option><option value="domestic_sea" ${o.shipping_mode==='domestic_sea'?'selected':''}>国内发海运</option><option value="domestic_sea_port" ${o.shipping_mode==='domestic_sea_port'?'selected':''}>国内海运到港</option><option value="overseas_warehouse" ${o.shipping_mode==='overseas_warehouse'?'selected':''}>海外仓发货</option></select></label><label data-air>国内空运单号 *<input name="tracking_no" value="${esc(o.tracking_no||'')}" placeholder="请填写国内空运单号"></label><label>物流商 / 货代 *<input name="forwarder_name" value="${esc(o.forwarder_name||'')}" list="shippingForwarders" required placeholder="请选择或填写"></label>${shipmentFeatureReady&&String(o.blower||'').trim()?`<label>风机单号（只记录，不计时）<input name="blower_tracking_no" value="${esc(o.blower_tracking_no||'')}" placeholder="有风机时填写"></label>`:''}<label data-sea>海运区域 *<select name="sea_region"><option value="">请选择</option><option value="non_europe" ${o.sea_region==='non_europe'?'selected':''}>美国</option><option value="europe" ${o.sea_region==='europe'?'selected':''}>非美国</option></select></label><label data-warehouse>海外仓方式 *<select name="overseas_method"><option value="">请选择</option><option value="express" ${o.overseas_method==='express'?'selected':''}>快递</option><option value="truck" ${o.overseas_method==='truck'?'selected':''}>卡派</option></select></label></div><datalist id="shippingForwarders">${forwarders.map(p=>`<option value="${esc(p.name)}">`).join('')}</datalist><p class="error"></p><button class="primary">确认并开始计时</button></form>`;d.showModal();const form=d.querySelector('form'),mode=form.elements.shipping_mode,toggle=()=>{form.querySelector('[data-sea]').hidden=!['domestic_sea','domestic_sea_port'].includes(mode.value);form.querySelector('[data-warehouse]').hidden=mode.value!=='overseas_warehouse';form.querySelector('[data-air]').hidden=mode.value!=='air_freight'};toggle();mode.onchange=toggle;d.querySelector('.x').onclick=()=>d.close();form.onsubmit=async e=>{e.preventDefault();let f=new FormData(form),payload={shipping_mode:f.get('shipping_mode'),forwarder_name:f.get('forwarder_name').trim(),sea_region:f.get('sea_region')||null,overseas_method:f.get('overseas_method')||null,tracking_no:String(f.get('tracking_no')||'').trim()||null,blower_tracking_no:String(f.get('blower_tracking_no')||'').trim()||null,shipped_at:new Date(f.get('shipped_at')+'T00:00:00+08:00').toISOString()};if(!shipmentFeatureReady)delete payload.blower_tracking_no;if(payload.shipping_mode==='air_freight'&&!payload.tracking_no)return form.querySelector('.error').textContent='请填写国内空运单号';if(['domestic_sea','domestic_sea_port'].includes(payload.shipping_mode)&&!payload.sea_region)return form.querySelector('.error').textContent='请选择海运区域';if(payload.shipping_mode==='overseas_warehouse'&&!payload.overseas_method)return form.querySelector('.error').textContent='请选择海外仓方式';try{let next=nextShipping({...o,...payload});if(next.days==null)throw Error('发货参数不完整，无法开始计时');await completeStage(o,next,payload,deadline(next.days,new Date(payload.shipped_at)),payload.shipped_at);if(shipmentFeatureReady&&payload.blower_tracking_no)await api('/rest/v1/orders?id=eq.'+o.id,{method:'PATCH',body:JSON.stringify({blower_tracking_no:payload.blower_tracking_no,updated_at:new Date().toISOString()})});d.close();detailDialog.close();await refresh();reopenUpdatedOrder(o.id)}catch(x){form.querySelector('.error').textContent=x.message}}}
+function openShippingSetup(o,detailDialog){if(o.current_step==='production'&&!allFactoriesCompleted(o)){alert('请先分别确认所有工厂完成生产，再统一完成生产并发货。');return}let d=$('#orderDialog'),forwarders=partners.filter(p=>p.kind==='forwarder');d.innerHTML=`<form id="shippingForm"><button class="x" type="button">×</button><p class="kicker">SHIPPING SETUP</p><h2>${o.current_step==='production'?'完成生产并发货':'选择物流并开始发货'}</h2><p class="form-note">保存后将完成“${STEP_LABELS[o.current_step]}”，记录发货交接，并在同一时刻立即进入有截止日期的下一阶段。</p><div class="grid"><label>操作／实际发货日期 *<input name="shipped_at" type="date" value="${singaporeToday(o.shipped_at?new Date(o.shipped_at):new Date())}" required></label><label>发货方式 *<select name="shipping_mode" required><option value="" disabled ${!o.shipping_mode?'selected':''}>请选择</option><option value="domestic_express" ${o.shipping_mode==='domestic_express'?'selected':''}>国内快递</option><option value="air_freight" ${o.shipping_mode==='air_freight'?'selected':''}>国内空运</option><option value="domestic_sea" ${o.shipping_mode==='domestic_sea'?'selected':''}>国内发海运</option><option value="domestic_sea_port" ${o.shipping_mode==='domestic_sea_port'?'selected':''}>国内海运到港</option><option value="overseas_warehouse" ${o.shipping_mode==='overseas_warehouse'?'selected':''}>海外仓发货</option></select></label><label data-air>国内空运单号 *<input name="tracking_no" value="${esc(o.tracking_no||'')}" placeholder="请填写国内空运单号"></label><label>物流商 / 货代 *<input name="forwarder_name" value="${esc(o.forwarder_name||'')}" list="shippingForwarders" required placeholder="请选择或填写"></label>${shipmentFeatureReady&&String(o.blower||'').trim()?`<label>风机单号（只记录，不计时）<input name="blower_tracking_no" value="${esc(o.blower_tracking_no||'')}" placeholder="有风机时填写"></label>`:''}<label data-sea>海运区域 *<select name="sea_region"><option value="">请选择</option><option value="non_europe" ${o.sea_region==='non_europe'?'selected':''}>美国</option><option value="europe" ${o.sea_region==='europe'?'selected':''}>非美国</option></select></label><label data-warehouse>海外仓方式 *<select name="overseas_method"><option value="">请选择</option><option value="express" ${o.overseas_method==='express'?'selected':''}>快递</option><option value="truck" ${o.overseas_method==='truck'?'selected':''}>卡派</option></select></label></div>${shippingFinancialSection()}<datalist id="shippingForwarders">${forwarders.map(p=>`<option value="${esc(p.name)}">`).join('')}</datalist><p class="error"></p><button class="primary">确认并开始计时</button></form>`;d.showModal();const form=d.querySelector('form'),financials=prepareShippingFinancials(form,o),mode=form.elements.shipping_mode,toggle=()=>{form.querySelector('[data-sea]').hidden=!['domestic_sea','domestic_sea_port'].includes(mode.value);form.querySelector('[data-warehouse]').hidden=mode.value!=='overseas_warehouse';form.querySelector('[data-air]').hidden=mode.value!=='air_freight'};toggle();mode.onchange=toggle;d.querySelector('.x').onclick=()=>d.close();form.onsubmit=async e=>{e.preventDefault();let f=new FormData(form),payload={shipping_mode:f.get('shipping_mode'),forwarder_name:f.get('forwarder_name').trim(),sea_region:f.get('sea_region')||null,overseas_method:f.get('overseas_method')||null,tracking_no:String(f.get('tracking_no')||'').trim()||null,blower_tracking_no:String(f.get('blower_tracking_no')||'').trim()||null,shipped_at:new Date(f.get('shipped_at')+'T00:00:00+08:00').toISOString()};if(!shipmentFeatureReady)delete payload.blower_tracking_no;if(payload.shipping_mode==='air_freight'&&!payload.tracking_no)return form.querySelector('.error').textContent='请填写国内空运单号';if(['domestic_sea','domestic_sea_port'].includes(payload.shipping_mode)&&!payload.sea_region)return form.querySelector('.error').textContent='请选择海运区域';if(payload.shipping_mode==='overseas_warehouse'&&!payload.overseas_method)return form.querySelector('.error').textContent='请选择海外仓方式';try{payload.financials=await financials.read();let next=nextShipping({...o,...payload});if(next.days==null)throw Error('发货参数不完整，无法开始计时');await completeStage(o,next,payload,deadline(next.days,new Date(payload.shipped_at)),payload.shipped_at);if(shipmentFeatureReady&&payload.blower_tracking_no)await api('/rest/v1/orders?id=eq.'+o.id,{method:'PATCH',body:JSON.stringify({blower_tracking_no:payload.blower_tracking_no,updated_at:new Date().toISOString()})});d.close();detailDialog.close();await refresh();reopenUpdatedOrder(o.id)}catch(x){form.querySelector('.error').textContent=x.message}}}
 function openTrackingSetup(o,detailDialog){let d=$('#orderDialog');d.innerHTML=`<form id="trackingForm"><button class="x" type="button">×</button><p class="kicker">TRACKING</p><h2>填写物流单号</h2><p class="form-note">保存物流单号后，订单进入“等待送达”并立即开始送达计时。</p><div class="grid"><label>物流单号 *<input name="tracking_no" value="${esc(o.tracking_no||'')}" required autofocus></label><label>操作日期 *<input name="operation_date" type="date" value="${new Date().toISOString().slice(0,10)}" required></label></div><p class="error"></p><button class="primary">保存并进入下一步</button></form>`;d.showModal();const form=d.querySelector('form');d.querySelector('.x').onclick=()=>d.close();form.onsubmit=async e=>{e.preventDefault();try{const values=new FormData(form),operationDate=operationDateValue(values.get('operation_date')),next=nextStep(o,o.current_step),trackingNumber=String(values.get('tracking_no')||'').trim();if(!trackingNumber)throw Error('请填写物流单号');await completeStage(o,next,{tracking_no:trackingNumber},null,operationDate);d.close();detailDialog.close();await refresh();reopenUpdatedOrder(o.id)}catch(x){form.querySelector('.error').textContent=x.message}}}
 async function permanentlyDeleteOrder(o){const images=await api('/rest/v1/order_images?order_id=eq.'+o.id+'&select=object_path');await api('/rest/v1/rpc/permanently_delete_order',{method:'POST',body:JSON.stringify({target_order_id:o.id})});const failed=[];for(const row of images){const safePath=String(row.object_path).split('/').map(encodeURIComponent).join('/');try{const res=await fetch(cfg.url+'/storage/v1/object/order-images/'+safePath,{method:'DELETE',headers:{apikey:cfg.key,Authorization:'Bearer '+session.access_token}});if(!res.ok)failed.push(row.object_path)}catch{failed.push(row.object_path)}}if(failed.length)console.warn('订单已删除，但部分历史图片未能清理',failed)}
 function confirmPermanentDelete(o){const expected=String(o.order_no||'').trim(),typed=String(prompt('彻底删除后无法恢复。请输入订单号确认：')||'').trim(),normalize=value=>value.replace(/^#/,'').replace(/\s+/g,'').toLowerCase();if(!typed)return false;if(normalize(typed)!==normalize(expected)){alert('订单号不一致，未执行删除。请完整输入：'+expected);return false}return true}

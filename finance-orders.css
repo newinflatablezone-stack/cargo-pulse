@@ -14,7 +14,8 @@
 .finance-table-scroll table{width:100%;border-collapse:collapse;text-align:left}
 .finance-table-scroll thead{background:#ecf4ef;color:#174438}
 .finance-table-scroll th,.finance-table-scroll td{padding:12px 14px;vertical-align:top;border-bottom:1px solid #e2ece6}
-.finance-table-scroll tr:last-child>*{border-bottom:none}
+.finance-table-scroll tbody:last-child tr:last-child>*{border-bottom:none}
+.finance-order-group+.finance-order-group tr:first-child>*{border-top:2px solid #dbe7df}
 .finance-table-scroll tbody th{width:110px;overflow-wrap:anywhere}
 .finance-order-meta{width:220px}
 .finance-order-facts{display:grid;gap:6px;margin:0;font-size:.85rem}
@@ -23,8 +24,6 @@
 .finance-order-facts dd{margin:0;overflow-wrap:anywhere}
 .finance-order-date{white-space:nowrap;font-variant-numeric:tabular-nums}
 .finance-equipment{display:grid;gap:4px}
-.finance-products .order-product-list{margin:0;gap:8px}
-.finance-products .order-product-list>h3{display:none}
 .finance-products .order-product-row{padding:10px}
 .finance-products h4{overflow-wrap:anywhere;color:#174438}
 .finance-products dl{display:grid;gap:5px;margin:7px 0;font-size:.85rem}
@@ -37,6 +36,8 @@
 .finance-cost label{display:grid;gap:4px;font-size:.85rem;color:#355a4c}
 .finance-cost input{width:100%;min-width:0;box-sizing:border-box}
 .finance-cost-total{grid-column:1/-1;display:flex;justify-content:space-between;gap:12px;padding:7px 0 0;border-top:1px solid #e2ece6;color:#174438;font-weight:700;font-variant-numeric:tabular-nums}
+.finance-order-total{display:grid;gap:4px;margin-top:10px;font-size:.8rem;color:#355a4c}
+.finance-order-total output{font-variant-numeric:tabular-nums}
 .finance-cost p{grid-column:1/-1;margin:0;font-size:.85rem}
 .finance-cost p:empty{display:none}
 .finance-pages{justify-content:flex-end;margin-top:14px}
@@ -49,6 +50,8 @@ dialog .finance-account-form{padding:14px;margin:16px 0;border:1px solid #dbe7df
  .finance-table-scroll table,.finance-table-scroll tbody,.finance-table-scroll tr,.finance-table-scroll th,.finance-table-scroll td{display:block}
  .finance-table-scroll tbody tr{padding:11px 12px;border-bottom:1px solid #dbe7df}
  .finance-table-scroll tbody th,.finance-table-scroll tbody td{width:auto;padding:6px 0;border:0}
+ .finance-order-group+.finance-order-group tr:first-child>*{border-top:0}
+ .finance-order-group+.finance-order-group{border-top:2px solid #dbe7df}
  .finance-cost{min-width:0;grid-template-columns:repeat(2,minmax(0,1fr))}
  .finance-cost button{justify-self:start}
 }

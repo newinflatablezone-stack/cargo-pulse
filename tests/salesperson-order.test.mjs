@@ -55,6 +55,29 @@ test('the order owner edits the USD total, merchandisers edit freight, and only 
   assert.equal(store.visibleRows('orders', business.id)[0].freight_cost, undefined);
 });
 
+test('supervisor profit uses complete product costs without adding the old order-level amount', t => {
+  const { store, supervisor }=fixture(t);
+  const finance=store.upsertAccount({email:'per-product-costs@example.com',role:'finance'});
+  const products=[{product_id:'a',product_name:'滑梯'},{product_id:'b',product_name:'城堡'}];
+  const order=store.put('orders',{order_no:'COST-LINES',current_step:'production',order_total_usd:'100',freight_cost:'20',products});
+  store.db.prepare('INSERT INTO finance_order_costs VALUES (?,?,?)').run(order.id,'75','5');
+  const read=()=>store.financeOrders(finance.id,{action:'list'}).orders[0];
+  const save=(product_key,product_cost,blower_cost)=>store.financeOrders(finance.id,{id:order.id,action:'save',product_key,product_cost,blower_cost});
+  const rate=()=>store.orderFinancials(supervisor.id,{id:order.id,action:'profit'}).profit_rate;
+  const [first,second]=read().product_cost_rows;
+  assert.equal(first.costs.product_cost,null);
+  assert.equal(rate(),100/650*0.95);
+  save(first.key,'','');
+  assert.equal(rate(),100/650*0.95);
+  save(first.key,'100','0');
+  assert.equal(rate(),null);
+  save(second.key,'50','5');
+  assert.equal(rate(),175/650*0.95);
+  store.put('orders',{...order,products:[products[1],products[0]]});
+  assert.deepEqual(read().product_cost_rows.map(row=>row.costs.product_cost),['50','100']);
+  assert.equal(read().costs.product_cost,'75');
+});
+
 test('salespeople can fill missing list totals from December 1, including unclaimed orders', t => {
   const { store, business, other, follower } = fixture(t);
   const enter = (who, order, order_total_usd) => store.orderFinancials(who.id, {

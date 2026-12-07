@@ -168,15 +168,30 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
     const expectedProduct={product_name:'滑梯',size:'4m\n5m',quantity:2,requirements:'蓝色',blower:'包风机',factory_name:'工厂一',
       image_urls:['https://example.test/slide-front.png','https://example.test/slide-back.png'],
       image_paths:['finance-order/product-image-selected.png','finance-order/product-image-extra.png']};
-    assert.deepEqual((await financeList('FIN-')).orders,[{id:'finance-order',order_no:'FIN-1',order_date:'2026-12-01',
+    const [{product_cost_rows:singleCosts,...single}] = (await financeList('FIN-')).orders;
+    assert.equal(singleCosts.length,1);
+    assert.deepEqual(singleCosts[0].costs,{product_cost:null,blower_cost:null});
+    assert.deepEqual(single,{id:'finance-order',order_no:'FIN-1',order_date:'2026-12-01',
       suppliers:['工厂一'],blower_count:2,blower_count_incomplete:false,
-      equipment:[{product_name:'滑梯',type:'风机',quantity:null,watts:null}],products:[expectedProduct],costs:{product_cost:null,blower_cost:null}}]);
+      equipment:[{product_name:'滑梯',type:'风机',quantity:null,watts:null}],products:[expectedProduct],
+      costs:{product_cost:null,blower_cost:null},uses_product_costs:false});
     const multi=(await financeList('MULTI-1')).orders[0];
     assert.equal(multi.order_date,null);
     assert.deepEqual(multi.suppliers,['工厂二','工厂一']);
     assert.equal(multi.products[1].factory_name,'工厂二');
     assert.equal(multi.blower_count,5);
     assert.equal(multi.blower_count_incomplete,true);
+    const saveLine=(product_key,product_cost,blower_cost)=>post('finance_orders',financeHeaders,{
+      action:'save',id:multi.id,product_key,product_cost,blower_cost
+    });
+    assert.equal((await saveLine('stale','12','0')).status,409);
+    const [first,second]=multi.product_cost_rows;
+    const distinctSaves=await Promise.all([saveLine(first.key,'11.75','5'),saveLine(second.key,'70','0')]);
+    assert.deepEqual(distinctSaves.map(response=>response.status),[200,200]);
+    assert.deepEqual((await financeList('MULTI-1')).orders[0].product_cost_rows.slice(0,2),[
+      {key:first.key,costs:{product_cost:'11.75',blower_cost:'5'}},
+      {key:second.key,costs:{product_cost:'70',blower_cost:'0'}}
+    ]);
     const legacy=(await financeList('LEGACY-1')).orders[0];
     assert.deepEqual(legacy.suppliers,['工厂一','工厂二']);
     assert.equal(legacy.blower_count,0);

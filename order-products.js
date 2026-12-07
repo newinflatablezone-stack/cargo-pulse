@@ -16,7 +16,11 @@ export function orderProducts(order) {
 
 export function productRowsHtml(order) {
   if (!Array.isArray(order?.products) || !order.products.length) return '';
-  return '<section class="order-product-list"><h3>产品明细</h3>'+order.products.map((item,index)=>`
+  return '<section class="order-product-list"><h3>产品明细</h3>'+order.products.map(productRowHtml).join('')+'</section>';
+}
+
+export function productRowHtml(item,index) {
+  return `
     <article class="order-product-row">
       <h4>${index+1}. ${escape(item.product_name || '产品')}</h4>
       <dl><div><dt>尺寸</dt><dd>${escape(item.size || '—')}</dd></div>
@@ -25,7 +29,7 @@ export function productRowsHtml(order) {
       <div><dt>下单要求</dt><dd>${escape(item.requirements || '—')}</dd></div>
       ${item.factory_name?'<div><dt>工厂</dt><dd>'+escape(item.factory_name)+'</dd></div>':''}</dl>
       <div class="q-shopify-images" data-order-product-images="${index}">${(item.image_urls||[]).filter(url=>typeof url==='string'&&url.startsWith('https://')).map(url=>`<img src="${escape(url)}" width="84" loading="lazy" referrerpolicy="no-referrer" alt="产品图片">`).join('')}</div>
-    </article>`).join('')+'</section>';
+    </article>`;
 }
 
 export function mountOrderProductEditor(form, order, {upload, listUploads, sign}) {

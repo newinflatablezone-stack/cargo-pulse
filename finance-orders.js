@@ -1,4 +1,4 @@
-import { productRowsHtml } from './order-products.js';
+import { productRowHtml } from './order-products.js';
 import { addDecimal } from './weekly-report.js';
 import './finance-orders.css';
 
@@ -27,6 +27,11 @@ function orderFacts(order) {
     <div><dt>风机数量</dt><dd title="优先使用跟单填写的数量">${blowerText}</dd></div>
     ${equipment?`<div><dt>气泵／风机</dt><dd class="finance-equipment">${equipment}</dd></div>`:''}
   </dl>`;
+}
+
+function productCostsTotal(order) {
+  const amounts=order.product_cost_rows.flatMap(({costs})=>[costs.product_cost,costs.blower_cost]);
+  return amounts.every(value=>value!=null&&value!=='')?addDecimal(amounts):'待填齐';
 }
 
 export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProductImages}) {
@@ -80,21 +85,32 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
           if(product.isConnected&&row)void loadProductImages(product,result.orders[Number(row.dataset.financeOrder)]);
         }
       },{rootMargin:'180px 0px'}):null;
-      list.innerHTML=result.orders.length?`<table><thead><tr><th>订单号</th><th>下单信息</th><th>订单内容</th><th>产品成本</th></tr></thead><tbody>
-      ${result.orders.map((order,index)=>`<tr data-finance-order="${index}">
-        <th scope="row">${escape(order.order_no)}</th>
-        <td class="finance-order-meta">${orderFacts(order)}</td>
-        <td class="finance-products">${productRowsHtml(order)}</td>
+      list.innerHTML=result.orders.length?`<table><thead><tr><th>订单号</th><th>下单信息</th><th>订单内容</th><th>产品成本</th></tr></thead>
+      ${result.orders.map((order,index)=>`<tbody class="finance-order-group">
+      ${order.products.map((product,productIndex)=>{
+        const line=order.product_cost_rows[productIndex];
+        const multi=order.products.length>1;
+        const legacyTotal=multi?totalCost(order.costs.product_cost,order.costs.blower_cost):'—';
+        return `<tr data-finance-order="${index}" data-finance-product="${productIndex}">
+        ${productIndex===0?`<th scope="rowgroup" rowspan="${order.products.length}">
+          ${escape(order.order_no)}
+          ${multi?`<div class="finance-order-total"><span>分项总成本</span><output data-finance-order-total>${productCostsTotal(order)}</output>
+            ${legacyTotal==='—'?'':`<small>原整单成本 ${legacyTotal}</small>`}</div>`:''}
+        </th><td class="finance-order-meta" rowspan="${order.products.length}">${orderFacts(order)}</td>`:''}
+        <td class="finance-products">${productRowHtml(product,productIndex)}</td>
         <td><form class="finance-cost">
-          ${costLabel('product_cost','产品成本',order.costs.product_cost)}
-          ${costLabel('blower_cost','气泵／风机',order.costs.blower_cost)}
+          ${costLabel('product_cost','产品成本',line.costs.product_cost)}
+          ${costLabel('blower_cost','气泵／风机',line.costs.blower_cost)}
           <button type="submit" class="primary">保存</button>
-          <div class="finance-cost-total"><span>总成本</span><output aria-label="总成本">${totalCost(order.costs.product_cost,order.costs.blower_cost)}</output></div>
+          <div class="finance-cost-total"><span>${multi?'本项小计':'总成本'}</span><output aria-label="${multi?'本项小计':'总成本'}">${totalCost(line.costs.product_cost,line.costs.blower_cost)}</output></div>
           <p role="status"></p>
-        </form></td></tr>`).join('')}</tbody></table>`:'<p>没有符合条件的订单。</p>';
+        </form></td></tr>`;
+      }).join('')}</tbody>`).join('')}</table>`:'<p>没有符合条件的订单。</p>';
       list.querySelectorAll('[data-finance-order]').forEach(row=>{
         const order=result.orders[Number(row.dataset.financeOrder)];
+        const line=order.product_cost_rows[Number(row.dataset.financeProduct)];
         const form=row.querySelector('form'), button=form.querySelector('button'), message=form.querySelector('p');
+        const orderTotal=row.closest('tbody').querySelector('[data-finance-order-total]');
         const output=form.querySelector('output');
         const refreshTotal=()=>{output.value=totalCost(form.elements.product_cost.value,form.elements.blower_cost.value)};
         form.addEventListener('input',refreshTotal);
@@ -109,11 +125,13 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
           message.textContent='';
           const fields=Object.fromEntries(new FormData(form));
           try{
-            const saved=await request('save',{id:order.id,...fields});
+            const saved=await request('save',{id:order.id,product_key:line.key,...fields});
+            line.costs=saved;
             for(const name of ['product_cost','blower_cost']){
               if(form.elements[name].value===fields[name])form.elements[name].value=saved[name]??'';
             }
             refreshTotal();
+            if(orderTotal)orderTotal.value=productCostsTotal(order);
             message.className='';
             message.textContent='已保存';
           }catch(error){

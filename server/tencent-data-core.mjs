@@ -167,7 +167,7 @@ function productOrderSummary(products) {
   };
 }
 
-function orderEquipmentRows(order, products) {
+function orderProductKeys(order, products) {
   const occurrences = new Map();
   return products.map(product => {
     const fingerprint = product === order ? 'legacy' : createHash('sha256')
@@ -176,6 +176,13 @@ function orderEquipmentRows(order, products) {
     occurrences.set(fingerprint, occurrence);
     const fallback = `${fingerprint}:${occurrence}`;
     const key = product.product_id ? 'id:'+product.product_id : fallback;
+    return { key, fallback };
+  });
+}
+
+function orderEquipmentRows(order, products) {
+  return orderProductKeys(order, products).map(({key,fallback},index) => {
+    const product = products[index];
     const original = normalizeBlowerChoice(product.blower);
     const description = String(product.blower || '').replace(/\s+/g, '');
     const excluded = original.startsWith('不包') || /^(?:无|不含|不包含|不含有|没有|不带)(?:风机|气泵)$/.test(description) ||
@@ -564,6 +571,13 @@ export class TencentDataStore {
         product_cost text,
         blower_cost text
       );
+      create table if not exists finance_product_costs (
+        order_id text not null,
+        product_key text not null,
+        product_cost text,
+        blower_cost text,
+        primary key (order_id, product_key)
+      );
     `);
   }
 
@@ -636,6 +650,8 @@ export class TencentDataStore {
           String(a.created_at||'').localeCompare(String(b.created_at||'')) || a.id.localeCompare(b.id);
       });
       const [primary,...duplicates]=rows;
+      const hasProductCosts=this.db.prepare('SELECT 1 FROM finance_product_costs WHERE order_id=? LIMIT 1');
+      if (duplicates.some(row=>hasProductCosts.get(row.id))) throw Error('重复订单的产品成本需要人工核对');
       const readCosts=this.db.prepare('SELECT product_cost,blower_cost FROM finance_order_costs WHERE order_id=?');
       const costs=rows.map(row=>readCosts.get(row.id)).filter(Boolean);
       const amounts=['product_cost','blower_cost'].map(field=>{
@@ -1023,6 +1039,18 @@ export class TencentDataStore {
     ).map(row=>row.object_path);
   }
 
+  financeCostRows(order, products) {
+    const empty = {product_cost:null, blower_cost:null};
+    const legacy = this.db.prepare('SELECT product_cost,blower_cost FROM finance_order_costs WHERE order_id=?').get(order.id) || empty;
+    const entries = this.db.prepare('SELECT product_key,product_cost,blower_cost FROM finance_product_costs WHERE order_id=?').all(order.id);
+    const byKey = new Map(entries.map(({product_key,...costs})=>[product_key,costs]));
+    const byProduct = entries.length>0;
+    const lines = orderProductKeys(order,products).map(({key,fallback})=>({
+      key,costs:byKey.get(key) || byKey.get(fallback) || (!byProduct&&products.length===1 ? legacy : empty)
+    }));
+    return {legacy,byProduct,lines};
+  }
+
   financeOrders(userId, input = {}) {
     const fail = (message, status=400) => { throw Object.assign(Error(message),{status}); };
     if (!this.isFinance(userId)) fail('仅财务账号可以访问',403);
@@ -1066,13 +1094,14 @@ export class TencentDataStore {
         String(b.created_at||'').localeCompare(String(a.created_at||''))||a.id.localeCompare(b.id));
       const total=matches.length, size=30;
       const page=Math.max(1,Math.min(Math.ceil(total/size),Number.isSafeInteger(input.page)?input.page:1));
-      const readCosts=this.db.prepare('SELECT product_cost,blower_cost FROM finance_order_costs WHERE order_id=?');
       const pageOrders = matches.slice((page-1)*size,page*size);
       return {total,page,supplier_options:[...supplierOptions].sort((a,b)=>a.localeCompare(b,'zh-CN')),orders:pageOrders.map(order=>{
         const paths=this.financeProductImages(order);
         const items = Array.isArray(order.products) ? order.products.filter(Boolean) : [];
         const products = items.length ? items : [{ ...order, image_urls:order.shopify_image_urls, image_paths:paths }];
-        const equipment = orderEquipmentRows(order, items.length ? items : [order]);
+        const physicalProducts = items.length ? items : [order];
+        const equipment = orderEquipmentRows(order, physicalProducts);
+        const costs = this.financeCostRows(order,physicalProducts);
         return {
           id:order.id,order_no:order.order_no,
           order_date: /^\d{4}-\d{2}-\d{2}(?:$|T)/.test(order.order_date || '') ? order.order_date.slice(0, 10) : null,
@@ -1080,15 +1109,33 @@ export class TencentDataStore {
           ...financeBlowerCount(products,equipment),
           equipment:equipmentForFinance(equipment),
           products:products.map(product=>({...fields(product),image_paths:paths.filter(path=>Array.isArray(product.image_paths)&&product.image_paths.includes(path))})),
-          costs:readCosts.get(order.id)||{product_cost:null,blower_cost:null}
+          costs:costs.lines.length===1?costs.lines[0].costs:costs.legacy,
+          product_cost_rows:costs.lines,
+          uses_product_costs:costs.byProduct
         };
       })};
     }
     if (input.action==='save') {
-      if (!orders.some(order=>order.id===input.id)) fail('订单不存在或已删除',404);
+      const order=orders.find(row=>row.id===input.id);
+      if (!order) fail('订单不存在或已删除',404);
       if (!Object.hasOwn(input,'product_cost')||!Object.hasOwn(input,'blower_cost')) fail('请提交两项成本');
       const product_cost=parseWeeklyStoredNumber(input.product_cost,false,'产品成本');
       const blower_cost=parseWeeklyStoredNumber(input.blower_cost,false,'气泵／风机成本');
+      const items=Array.isArray(order.products)?order.products.filter(Boolean):[];
+      const costs=this.financeCostRows(order,items.length?items:[order]);
+      if (costs.byProduct || costs.lines.length>1) {
+        const key=input.product_key ?? (costs.lines.length===1?costs.lines[0].key:null);
+        const line=costs.lines.find(line=>line.key===key);
+        if (!line) fail('产品明细已更新，请刷新后重试',409);
+        if (product_cost===null && blower_cost===null && !present(line.costs.product_cost) && !present(line.costs.blower_cost)) {
+          return {product_cost,blower_cost};
+        }
+        this.db.prepare(`INSERT INTO finance_product_costs(order_id,product_key,product_cost,blower_cost) VALUES (?,?,?,?)
+          ON CONFLICT(order_id,product_key) DO UPDATE SET product_cost=excluded.product_cost,blower_cost=excluded.blower_cost`)
+          .run(order.id,key,product_cost,blower_cost);
+        return {product_cost,blower_cost};
+      }
+      if (Object.hasOwn(input,'product_key') && input.product_key!==costs.lines[0].key) fail('产品明细已更新，请刷新后重试',409);
       this.db.prepare(`INSERT INTO finance_order_costs(order_id,product_cost,blower_cost) VALUES (?,?,?)
         ON CONFLICT(order_id) DO UPDATE SET product_cost=excluded.product_cost,blower_cost=excluded.blower_cost`)
         .run(input.id,product_cost,blower_cost);
@@ -1104,11 +1151,14 @@ export class TencentDataStore {
     const order = this.all('orders').find(row => row.id === input.id && !row.deleted_at);
     if (!order || !this.canReadOrder(userId, order)) fail('订单不存在', 404);
     if (input.action === 'profit' && this.isSupervisor(userId)) {
-      const costs = this.db.prepare('SELECT product_cost,blower_cost FROM finance_order_costs WHERE order_id=?').get(order.id);
-      const amounts = [costs?.product_cost, costs?.blower_cost, order.freight_cost, order.order_total_usd];
+      const items = Array.isArray(order.products) ? order.products.filter(Boolean) : [];
+      const costs = this.financeCostRows(order,items.length?items:[order]);
+      const activeCosts = costs.byProduct ? costs.lines.map(line=>line.costs) : [costs.legacy];
+      const amounts = [order.freight_cost, order.order_total_usd, ...activeCosts.flatMap(cost=>[cost.product_cost,cost.blower_cost])];
       if (!amounts.every(present)) return { profit_rate: null };
-      const [product, blower, freight, total] = amounts.map(Number);
-      return { profit_rate: total > 0 ? (product + blower + freight) / (total * 6.5) * 0.95 : null };
+      const [freight, total, ...productCosts] = amounts.map(Number);
+      const cost = productCosts.reduce((sum,value)=>sum+value,0);
+      return { profit_rate: total > 0 ? (cost + freight) / (total * 6.5) * 0.95 : null };
     }
     if (this.isFollower(userId) && !this.isSupervisor(userId)) {
       if (input.action === 'equipment' || input.action === 'save_equipment') {

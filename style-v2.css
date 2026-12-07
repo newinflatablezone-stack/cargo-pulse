@@ -1274,6 +1274,39 @@ header nav{margin-left:auto}
 .order-list-amount small,.order-list-amount p{flex-basis:100%;margin:0;font-size:11px}
 .order-list-amount p:empty{display:none}
 @media(max-width:650px){.orders .order-card .order-list-amount{grid-row:4;padding-top:6px;font-size:12px}}
+.orders .merchandiser-order .product-copy{max-width:29rem}
+.orders .merchandiser-order .order-list-freight{
+  justify-content:flex-end;justify-self:end;gap:4px 6px;max-width:100%;margin:0;padding:0;border:0;
+  color:#526159;font-size:11px;line-height:1.3;text-align:right
+}
+.order-list-freight form{align-items:flex-end;gap:5px;flex-wrap:nowrap}
+.order-list-freight .order-money-field{gap:3px;color:inherit;font-size:11px;white-space:nowrap}
+.order-list-freight input{width:70px;min-height:28px;padding:3px 6px;font-size:12px}
+.order-list-freight button{min-height:28px;padding:3px 7px;font-size:11px}
+.order-list-freight strong{max-width:100%;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+@media(min-width:801px){
+  .orders .merchandiser-order{
+    grid-template-columns:minmax(55px,78px) minmax(0,1fr) minmax(250px,1.25fr) minmax(88px,136px);
+    column-gap:11px
+  }
+  .orders .merchandiser-order footer{grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+}
+@media(min-width:1050px){
+  .orders .merchandiser-order:has(.order-list-freight){
+    grid-template-columns:minmax(55px,78px) minmax(0,1fr) minmax(280px,1.25fr) minmax(88px,136px) minmax(120px,145px)
+  }
+  .orders .merchandiser-order .order-list-freight{grid-column:5;grid-row:1;align-self:center}
+  .order-list-freight .order-money-field{display:grid;justify-items:start;text-align:left}
+}
+@media(max-width:1049px){
+  .orders .merchandiser-order .order-list-freight{margin-left:auto}
+}
+@media(max-width:650px){
+  .orders .merchandiser-order .product-copy h3{white-space:nowrap!important;text-overflow:ellipsis;overflow:hidden}
+  .orders .merchandiser-order .product-copy>p{-webkit-line-clamp:1!important}
+  .order-list-freight input{min-height:32px;font-size:16px}
+  .order-list-freight button{min-height:32px}
+}
 form [data-draft-status]{margin:8px 0 0;color:#496158;font-size:.9rem}
 
 #resourceDialog:has(.internal-resource-modal){width:min(1480px,96vw);max-width:none;height:min(900px,92vh);max-height:92vh;padding:0;border:0;border-radius:16px;overflow:hidden;background:#f4f7f5}

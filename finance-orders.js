@@ -12,21 +12,6 @@ function totalCost(productCost, blowerCost, allowPartial=false) {
   return addDecimal(values);
 }
 
-function productFacts(product) {
-  const equipment = (product.equipment || []).map(item => {
-    const model=item.model_label||[item.type||'气泵／风机',item.watts&&`${item.watts} W`].filter(Boolean).join(' ');
-    const details=[model,item.quantity&&`${item.quantity} 台`].filter(Boolean).join(' · ');
-    const missing=item.quantity==null||item.watts==null;
-    return `<span>${escape(details)}${missing?' <small>待跟单填写</small>':''}</span>`;
-  }).join('');
-  const inferredBlowers=product.blower_count>0 && !(product.equipment||[]).some(item=>item.type==='风机'&&item.quantity!=null);
-  return `<dl class="finance-order-facts">
-    <div><dt>供应商</dt><dd>${escape(product.supplier || '未分配')}</dd></div>
-    <div><dt>气泵／风机</dt><dd class="finance-equipment">${equipment||(product.equipment_excluded?'—':'待确认')}</dd></div>
-    ${inferredBlowers?`<div><dt>风机数量</dt><dd>${escape(product.blower_count)} 台 <small>按产品数量</small></dd></div>`:''}
-  </dl>`;
-}
-
 export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProductImages}) {
   root.innerHTML=`<header class="finance-header"><strong>财务订单</strong><button type="button" data-finance-exit>${escape(exitLabel)}</button></header>
   <main class="finance-page" data-finance-page>
@@ -79,7 +64,7 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
           if(product.isConnected&&row)void loadProductImages(product,result.orders[Number(row.dataset.financeOrder)]);
         }
       },{rootMargin:'180px 0px'}):null;
-      list.innerHTML=result.orders.length?`<table><thead><tr><th>订单号</th><th>供应商及配件</th><th>订单内容</th><th>产品成本</th></tr></thead>
+      list.innerHTML=result.orders.length?`<table><thead><tr><th>订单号</th><th>供应商</th><th>订单内容</th><th>产品成本</th></tr></thead>
       ${result.orders.map((order,index)=>`<tbody class="finance-order-group">
       ${order.products.map((product,productIndex)=>{
         const line=order.product_cost_rows[productIndex];
@@ -93,11 +78,10 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
           ${multi?`<div class="finance-order-total"><span>订单总成本</span><output data-finance-order-total>${escape(order.total_cost??'待填齐')}</output>
             ${legacyTotal==='—'?'':`<small>原整单成本 ${legacyTotal}</small>`}</div>`:''}
         </th>`:''}
-        <td class="finance-order-meta">${productFacts(product)}</td>
+        <td class="finance-order-supplier"><span>供应商</span>${escape(product.supplier || '未分配')}</td>
         <td class="finance-products">${productRowHtml(product,productIndex,{showSupplierAndEquipment:false})}</td>
         <td><form class="finance-cost">
           ${costLabel('product_cost','产品成本',line.costs.product_cost)}
-          <div class="finance-equipment-cost"><span>气泵／风机成本</span><output data-finance-equipment-cost>${escape(line.costs.blower_cost??'待确认')}</output></div>
           <button type="submit" class="primary">保存</button>
           <div class="finance-cost-total"><span>${multi?'本项小计':'总成本'}</span><output data-finance-line-total aria-label="${multi?'本项小计':'总成本'}">${totalCost(line.costs.product_cost,line.costs.blower_cost)}</output></div>
           <p role="status"></p>
@@ -109,7 +93,6 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
         const form=row.querySelector('form'), button=form.querySelector('button'), message=form.querySelector('p');
         const orderTotal=row.closest('tbody').querySelector('[data-finance-order-total]');
         const output=form.querySelector('[data-finance-line-total]');
-        const equipmentCost=form.querySelector('[data-finance-equipment-cost]');
         const refreshTotal=()=>{output.value=totalCost(form.elements.product_cost.value,line.costs.blower_cost)};
         form.addEventListener('input',refreshTotal);
         for(const product of row.querySelectorAll('.order-product-row')){
@@ -129,7 +112,6 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
             const {total_cost,...saved}=await pending;
             line.costs=saved;
             if(form.elements.product_cost.value===fields.product_cost)form.elements.product_cost.value=saved.product_cost??'';
-            equipmentCost.value=saved.blower_cost??'待确认';
             refreshTotal();
             if(orderTotal)orderTotal.value=total_cost??'待填齐';
             message.className='';

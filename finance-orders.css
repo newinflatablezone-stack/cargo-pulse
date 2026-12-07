@@ -17,14 +17,9 @@
 .finance-table-scroll tbody:last-child tr:last-child>*{border-bottom:none}
 .finance-order-group+.finance-order-group tr:first-child>*{border-top:2px solid #dbe7df}
 .finance-table-scroll tbody th{width:110px;overflow-wrap:anywhere}
-.finance-order-meta{width:220px}
-.finance-order-facts{display:grid;gap:6px;margin:0;font-size:.85rem}
-.finance-order-facts div{display:grid;grid-template-columns:5.5em minmax(0,1fr);gap:6px}
-.finance-order-facts dt{color:#516960}
-.finance-order-facts dd{margin:0;overflow-wrap:anywhere}
+.finance-order-supplier{width:115px;font-size:.85rem;overflow-wrap:anywhere}
+.finance-order-supplier span{display:none}
 .finance-order-date{display:grid;gap:2px;margin-top:7px;white-space:nowrap;color:#516960;font-size:.8rem;font-weight:400;font-variant-numeric:tabular-nums}
-.finance-equipment{display:grid;gap:4px}
-.finance-order-facts small{color:#516960}
 .finance-products .order-product-row{padding:10px}
 .finance-products h4{overflow-wrap:anywhere;color:#174438}
 .finance-products dl{display:grid;gap:5px;margin:7px 0;font-size:.85rem}
@@ -33,11 +28,9 @@
 .finance-products dd{margin:0;white-space:pre-line;overflow-wrap:anywhere}
 .finance-products .q-shopify-images{margin:8px 0 0}
 .finance-products .q-shopify-images img{object-fit:contain}
-.finance-cost{display:grid;grid-template-columns:repeat(2,minmax(80px,1fr)) auto;gap:8px;align-items:end;min-width:275px}
+.finance-cost{display:grid;grid-template-columns:minmax(95px,1fr) auto;gap:8px;align-items:end}
 .finance-cost label{display:grid;gap:4px;font-size:.85rem;color:#355a4c}
 .finance-cost input{width:100%;min-width:0;box-sizing:border-box}
-.finance-equipment-cost{display:grid;gap:4px;color:#355a4c;font-size:.85rem}
-.finance-equipment-cost output{min-height:2.25rem;display:flex;align-items:center;font-weight:600;font-variant-numeric:tabular-nums}
 .finance-cost-total{grid-column:1/-1;display:flex;justify-content:space-between;gap:12px;padding:7px 0 0;border-top:1px solid #e2ece6;color:#174438;font-weight:700;font-variant-numeric:tabular-nums}
 .finance-order-total{display:grid;gap:4px;margin-top:10px;font-size:.8rem;color:#355a4c}
 .finance-order-total output{font-variant-numeric:tabular-nums}
@@ -55,6 +48,5 @@ dialog .finance-account-form{padding:14px;margin:16px 0;border:1px solid #dbe7df
  .finance-table-scroll tbody th,.finance-table-scroll tbody td{width:auto;padding:6px 0;border:0}
  .finance-order-group+.finance-order-group tr:first-child>*{border-top:0}
  .finance-order-group+.finance-order-group{border-top:2px solid #dbe7df}
- .finance-cost{min-width:0;grid-template-columns:repeat(2,minmax(0,1fr))}
- .finance-cost button{justify-self:start}
+ .finance-order-supplier span{display:inline-block;margin-right:.75em;color:#516960}
 }

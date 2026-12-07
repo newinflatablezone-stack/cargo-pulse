@@ -144,14 +144,18 @@ test('merchandiser equipment and blower wattage reach finance by product and res
   ];
   assert.throws(() => request(follower,'save_equipment',{version,items:[items[0],{...items[1],specs:[{quantity:'4',watts:'0'}]},items[2]]}),{status:400});
   assert.throws(() => request(follower,'save_equipment',{version,items:[{...items[0],specs:[{quantity:'',watts:'750'}]},items[1],items[2]]}),{status:400});
-  request(follower,'save_equipment',{version,items});
+  const firstSave=request(follower,'save_equipment',{version,items});
+  assert.notEqual(firstSave.version,version);
   assert.throws(() => request(follower,'save_equipment',{version,items}),{status:409});
+  const nextItems=items.map((item,index)=>index===1?{...item,specs:[{quantity:'3',watts:'425'},item.specs[1]]}:item);
+  const nextSave=request(follower,'save_equipment',{version:firstSave.version,items:nextItems});
+  assert.notEqual(nextSave.version,firstSave.version);
   const snapshot = store.homeCoreSnapshot(follower.id).orders[0];
   assert.equal(snapshot.order_equipment,undefined);
   assert.deepEqual(snapshot.equipment_summary,[
     {type:'风机',quantity:2,watts:'750'},
     {type:'风机',quantity:1,watts:'1100'},
-    {type:'气泵',quantity:3,watts:'400'},
+    {type:'气泵',quantity:3,watts:'425'},
     {type:'气泵',quantity:1,watts:'600'},
     {type:'',quantity:1,watts:'950'}
   ]);
@@ -160,7 +164,7 @@ test('merchandiser equipment and blower wattage reach finance by product and res
   assert.deepEqual(financeOrder().equipment,[
     {product_name:'滑梯',type:'风机',quantity:2,watts:'750'},
     {product_name:'滑梯',type:'风机',quantity:1,watts:'1100'},
-    {product_name:'气垫',type:'气泵',quantity:3,watts:'400'},
+    {product_name:'气垫',type:'气泵',quantity:3,watts:'425'},
     {product_name:'气垫',type:'气泵',quantity:1,watts:'600'},
     {product_name:'城堡',type:'',quantity:1,watts:'950'}
   ]);

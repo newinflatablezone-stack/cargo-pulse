@@ -1202,7 +1202,8 @@ export class TencentDataStore {
           if (specs.length || row.type) order_equipment[row.key] = { type:row.type, specs };
         }
         const saved = this.put('orders', { ...order, order_equipment });
-        return { summary:equipmentForFinance(orderEquipmentRows(saved,products)) };
+        const updated=orderEquipmentRows(saved,products);
+        return { summary:equipmentForFinance(updated),version:orderEquipmentVersion(updated) };
       }
       if (input.action === 'freight') return { freight_cost: order.freight_cost ?? null };
       if (input.action === 'save_freight' || input.action === 'fill_freight') {

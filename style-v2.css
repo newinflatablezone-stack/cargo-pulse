@@ -1283,7 +1283,9 @@ header nav{margin-left:auto}
 .order-list-amount form:has(>small) .order-money-field{grid-area:1/1}
 .order-list-amount form:has(>small) button{grid-area:1/2;justify-self:end}
 .order-list-amount form>small{grid-column:1/-1;grid-row:2;min-width:0;font-size:10px;line-height:1.25;text-align:left;overflow-wrap:anywhere}
-.order-list-amount .order-list-equipment{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.order-list-equipment{display:grid;justify-items:end;gap:3px;min-width:0;max-width:100%}
+.order-list-equipment button{min-width:70px;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.order-list-equipment button:empty{background:#fff}
 .order-equipment-form [data-equipment-fields]{display:grid;gap:10px}
 .order-equipment-line{display:grid;gap:8px;padding:10px 12px;border:1px solid #dbe7df;border-radius:8px}
 .order-equipment-line strong{overflow-wrap:anywhere}

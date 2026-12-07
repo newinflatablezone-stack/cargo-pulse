@@ -592,6 +592,7 @@ function filledOrderListAmount(field,amount){
 }
 
 function equipmentSummary(entries=[]){
+ if(entries.some(row=>!row.quantity||!row.watts))return '';
  return entries.map(({type,quantity,watts})=>[type,quantity&&`${quantity} 台`,watts&&`${watts} W`].filter(Boolean).join(' ')).filter(Boolean).join('、');
 }
 
@@ -613,9 +614,10 @@ async function openOrderEquipment(button,order){
  form.querySelector('.x').onclick=()=>dialog.close();
  dialog.showModal();
  try{
-  const {rows,version}=await orderFinancialRequest(order.id,'equipment');
+  const loaded=await orderFinancialRequest(order.id,'equipment');
+  let version=loaded.version;
   if(!dialog.open||!form.isConnected)return;
-  const editable=rows.filter(row=>!row.excluded);
+  const editable=loaded.rows.filter(row=>!row.excluded);
   status.textContent='';
   fields.innerHTML=editable.map(row=>`<section class="order-equipment-line" data-equipment-line>
      <strong>${esc(row.product_name||'产品')}${row.type?' · '+esc(row.type):''}</strong>
@@ -634,36 +636,68 @@ async function openOrderEquipment(button,order){
     specs.insertAdjacentHTML('beforeend',equipmentSpecFields());
     specs.lastElementChild.querySelector('input').focus();
    };
-   specs.onclick=event=>event.target.closest('[data-remove-spec]')?.closest('.order-equipment-spec').remove();
+   specs.onclick=event=>{
+    const entry=event.target.closest('[data-remove-spec]')?.closest('.order-equipment-spec');
+    if(entry){entry.remove();void saveChanges()}
+   };
    return {key,specs};
   });
-  status.insertAdjacentHTML('beforebegin','<div class="actions"><button class="primary" type="submit">保存</button></div>');
-  const submit=form.querySelector('[type=submit]');
-  form.onsubmit=async event=>{
-   event.preventDefault();
-   if(submit.disabled)return;
-   submit.disabled=true;
-   fields.inert=true;
-   status.textContent='';
-   try{
-    const items=controls.map(({key,specs})=>({key,specs:[...specs.children].map(spec=>({
+  const readItems=()=>controls.map(({key,specs})=>({key,specs:[...specs.children].map(spec=>({
      quantity:spec.querySelector('[name=quantity]').value,
      watts:spec.querySelector('[name=watts]').value
-    }))}));
-    const saved=await orderFinancialRequest(order.id,'save_equipment',{version,items});
-    if(session?.user?.id!==activeUser)return;
-    const current=orders.find(item=>item.id===order.id);
-    if(current)current.equipment_summary=saved.summary;
-    const summary=equipmentSummary(saved.summary);
-    const renderedButton=button.isConnected?button:document.querySelector(`[data-order="${CSS.escape(String(order.id))}"] [data-order-equipment]`);
-    if(renderedButton){
-     renderedButton.textContent=summary||'气泵／风机';
-     renderedButton.title=summary||'填写气泵／风机';
+  })).filter(spec=>spec.quantity||spec.watts)}));
+  let committed=JSON.stringify(readItems());
+  let pending;
+  async function flushChanges(){
+   while(form.isConnected&&dialog.open&&session?.user?.id===activeUser){
+    const items=readItems();
+    const signature=JSON.stringify(items);
+    if(!form.checkValidity()||items.some(item=>item.specs.some(spec=>!spec.quantity))){
+     status.textContent='请填写有效的数量和功率。';
+     return false;
     }
-    if(form.isConnected&&dialog.open)dialog.close();
-   }catch(error){status.textContent=error.message||'保存失败，请重试。'}
-   finally{submit.disabled=false;fields.inert=false}
+    if(signature===committed){
+     status.textContent='';
+     return true;
+    }
+    status.textContent='正在保存…';
+    try{
+     const saved=await orderFinancialRequest(order.id,'save_equipment',{version,items});
+     if(session?.user?.id!==activeUser)return false;
+     version=saved.version;
+     committed=signature;
+     const current=orders.find(item=>item.id===order.id);
+     if(current)current.equipment_summary=saved.summary;
+     const summary=equipmentSummary(saved.summary);
+     const renderedButton=button.isConnected?button:document.querySelector(`[data-order="${CSS.escape(String(order.id))}"] [data-order-equipment]`);
+     if(renderedButton){
+      renderedButton.textContent=summary;
+      renderedButton.title=summary||'填写气泵／风机';
+     }
+    }catch(error){status.textContent=error.message||'保存失败，请重试。';return false}
+   }
+   return false;
+  }
+  function saveChanges(){
+   if(!pending)pending=flushChanges().finally(()=>{pending=null});
+   return pending;
+  }
+  async function closeEquipment(){
+   const saved=await saveChanges();
+   if(form.isConnected&&dialog.open&&(saved||confirm('还有修改未保存，确定关闭？')))dialog.close();
+  }
+  form.addEventListener('change',()=>void saveChanges());
+  form.onsubmit=event=>{event.preventDefault();void saveChanges()};
+  fields.onkeydown=event=>{
+   if(event.key==='Enter'&&event.target.matches('input')){
+    event.preventDefault();
+    void saveChanges();
+   }
   };
+  const onCancel=event=>{event.preventDefault();void closeEquipment()};
+  dialog.addEventListener('cancel',onCancel);
+  dialog.addEventListener('close',()=>dialog.removeEventListener('cancel',onCancel),{once:true});
+  form.querySelector('.x').onclick=closeEquipment;
  }catch(error){status.textContent=error.message||'读取失败，请重新打开。'}
 }
 
@@ -681,8 +715,18 @@ function orderListAmountRow(order){
  const equipment=freight&&order.equipment_available;
  const summary=equipment?equipmentSummary(order.equipment_summary):'';
  return `<div class="order-list-amount">${amount!=null&&amount!==''?filledOrderListAmount(field,amount):
-  `<form data-fill-order-amount="${field}">${freight?orderMoneyInput(field,ORDER_LIST_AMOUNT_LABELS[field],null):salesOrderAmountField(order,true,true)}<button class="secondary" type="submit">保存</button></form>`}<p role="status"></p>
-  ${equipment?`<button class="secondary order-list-equipment" type="button" data-order-equipment title="${esc(summary||'填写气泵／风机')}" aria-label="编辑气泵／风机">${esc(summary||'气泵／风机')}</button>`:''}</div>`;
+  `<form data-fill-order-amount="${field}">${freight?orderMoneyInput(field,ORDER_LIST_AMOUNT_LABELS[field],null):salesOrderAmountField(order,true,true)+'<button class="secondary" type="submit">保存</button>'}</form>`}<p role="status"></p>
+  ${equipment?`<div class="order-list-equipment"><span>气泵／风机</span>
+    <button class="secondary" type="button" data-order-equipment title="${esc(summary||'填写气泵／风机')}" aria-label="编辑气泵／风机">${esc(summary)}</button>
+  </div>`:''}</div>`;
+}
+
+function bindFreightAutosave(form,input,save){
+ const commit=()=>{
+  if(!input.disabled&&!input.readOnly&&input.value.trim()&&input.reportValidity())void save();
+ };
+ input.onchange=commit;
+ form.onsubmit=event=>{event.preventDefault();commit()};
 }
 
 function bindOrderListAmounts(){
@@ -695,16 +739,16 @@ function bindOrderListAmounts(){
  });
  document.querySelectorAll('[data-fill-order-amount]').forEach(form=>{
   form.onclick=event=>event.stopPropagation();
-  form.onsubmit=async event=>{
-   event.preventDefault();
+  const field=form.dataset.fillOrderAmount;
+  const input=form.elements[field],button=form.querySelector('button');
+  async function save(){
    const id=form.closest('[data-order]').dataset.order;
    const row=form.parentElement;
-   const field=form.dataset.fillOrderAmount;
-   const input=form.elements[field],button=form.querySelector('button');
-   if(button.disabled)return;
+   if(input.readOnly||button?.disabled)return;
    const status=row.querySelector('[role=status]');
    const activeUser=session?.user?.id;
-   input.readOnly=button.disabled=true;
+   input.readOnly=true;
+   if(button)button.disabled=true;
    status.textContent='';
    try{
     const result=await orderFinancialRequest(id,field==='freight_cost'?'fill_freight':'fill_total',{[field]:input.value});
@@ -713,12 +757,14 @@ function bindOrderListAmounts(){
     if(order)order[field]=result[field];
     const renderedForm=form.isConnected?form:document.querySelector(`[data-order="${CSS.escape(id)}"] [data-fill-order-amount="${field}"]`);
     if(!renderedForm)return;
-    renderedForm.parentElement.querySelector('[role=status]').textContent=result.already_saved?'已显示最新金额':'已保存';
+    renderedForm.parentElement.querySelector('[role=status]').textContent=field==='freight_cost'?'':result.already_saved?'已显示最新金额':'已保存';
     renderedForm.insertAdjacentHTML('beforebegin',filledOrderListAmount(field,result[field]));
     renderedForm.remove();
    }catch(error){status.textContent=error.message||'保存失败，请重试。'}
-   finally{input.readOnly=button.disabled=false}
-  };
+   finally{input.readOnly=false;if(button)button.disabled=false}
+  }
+  if(field==='freight_cost')bindFreightAutosave(form,input,save);
+  else form.onsubmit=event=>{event.preventDefault();void save()};
  });
 }
 
@@ -743,23 +789,24 @@ async function mountOrderFinancials(dialog,order){
  const form=document.createElement('form');
  form.className='order-financial-row';
  form.innerHTML=(freight?orderMoneyInput(field,'运费（人民币）',null):salesOrderAmountField(order))+
-  '<button type="submit" class="secondary">保存</button><p role="status"></p>';
+  (freight?'':'<button type="submit" class="secondary">保存</button>')+'<p role="status"></p>';
  const button=form.querySelector('button'),input=form.elements[field],status=form.querySelector('[role=status]');
  detail.append(form);
  if(freight){
-  input.disabled=button.disabled=true;
+  input.disabled=true;
   try{
    const result=await orderFinancialRequest(order.id,'freight');
    input.value=result[field]??'';
-   input.disabled=button.disabled=false;
+   input.disabled=false;
   }catch(error){
    status.textContent=error.message||'运费加载失败，请重新打开订单。';
    return;
   }
  }
- form.onsubmit=async event=>{
-  event.preventDefault();
-  input.readOnly=button.disabled=true;
+ async function save(){
+  if(input.readOnly||button?.disabled)return;
+  input.readOnly=true;
+  if(button)button.disabled=true;
   status.textContent='';
   try{
    const result=await orderFinancialRequest(order.id,freight?'save_freight':'save_total',{[field]:input.value});
@@ -767,14 +814,16 @@ async function mountOrderFinancials(dialog,order){
    order[field]=result[field];
    const listRow=document.querySelector(`[data-order="${CSS.escape(String(order.id))}"] .order-list-amount`);
    if(listRow){
-    const equipmentButton=listRow.querySelector('[data-order-equipment]');
+    const equipmentControl=listRow.querySelector('.order-list-equipment');
     listRow.innerHTML=filledOrderListAmount(field,result[field]);
-    if(equipmentButton)listRow.append(equipmentButton);
+    if(equipmentControl)listRow.append(equipmentControl);
    }
    status.textContent='已保存';
   }catch(error){status.textContent=error.message||'保存失败，请重试。'}
-  finally{input.readOnly=button.disabled=false}
- };
+  finally{input.readOnly=false;if(button)button.disabled=false}
+ }
+ if(freight)bindFreightAutosave(form,input,save);
+ else form.onsubmit=event=>{event.preventDefault();void save()};
 }
 function reportProductPreviewFailure(image){
  const message=document.createElement('span');

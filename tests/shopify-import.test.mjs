@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
-import { TencentDataStore, shopifyLineSummary, shopifyShippingChoice, shopifyBlowerChoice, shopifyVariantChoices, shopifyGraphqlErrorDetail, shopifyCustomerInfo, lookupCustomerTracking, SHOPIFY_IMPORT_START, SHOPIFY_EXPLICIT_ORDER_NUMBERS, shopifySyncEligible, shopifyExtraCostLine, normalizeBlowerChoice, beijingOrderDate, shopifyOrderMoney } from '../server/tencent-data-core.mjs';
+import { TencentDataStore, shopifyLineSummary, shopifyShippingChoice, shopifyBlowerChoice, shopifyVariantChoices, shopifyGraphqlErrorDetail, shopifyCustomerInfo, lookupCustomerTracking, SHOPIFY_IMPORT_START, shopifySyncEligible, shopifyExtraCostLine, normalizeBlowerChoice, beijingOrderDate, shopifyOrderMoney } from '../server/tencent-data-core.mjs';
 import { overallDeadline } from '../workflow.js';
 
 function fixture(t) {
@@ -127,10 +127,9 @@ test('variant options fill 海运 and 包风机/包气泵, including the four li
   assert.equal(shopifyGraphqlErrorDetail([]), '');
 });
 
-test('the Shopify sync window stays Beijing 2026-11-21 00:00 and also includes order 9050 exactly', () => {
+test('the Shopify sync window includes November 1 from midnight UTC+8', () => {
   const source = readFileSync(new URL('../server/tencent-data-server.mjs', import.meta.url), 'utf8');
-  assert.equal(SHOPIFY_IMPORT_START, '2026-11-20T16:00:00Z');
-  assert.deepEqual(SHOPIFY_EXPLICIT_ORDER_NUMBERS, ['9050']);
+  assert.equal(SHOPIFY_IMPORT_START, '2026-10-31T16:00:00Z');
   assert.match(source, /shopifySyncEligible/);
   assert.match(source, /createdAt requiresShipping/);
   assert.equal(shopifySyncEligible({name:'#9050',requiresShipping:false}),false);
@@ -144,10 +143,9 @@ test('the Shopify sync window stays Beijing 2026-11-21 00:00 and also includes o
   assert.match(source, /created_at:>='"\+SHOPIFY_IMPORT_START\+"'/);
   assert.equal(shopifySyncEligible({ name: '#9050', createdAt: '2026-11-20T15:55:03Z' }), true);
   assert.equal(shopifySyncEligible({ name: '9050', createdAt: '2026-11-20T15:55:03Z' }), true);
-  assert.equal(shopifySyncEligible({ name: '#9049', createdAt: '2026-11-20T15:55:03Z' }), false);
-  assert.equal(shopifySyncEligible({ name: '#9048', createdAt: '2026-11-20T15:59:59Z' }), false);
-  assert.equal(shopifySyncEligible({ name: '#9051', createdAt: '2026-11-20T16:00:00Z' }), true);
-  assert.equal(shopifySyncEligible({ name: '#9051', createdAt: '2026-11-20T15:59:59Z' }), false);
+  assert.equal(shopifySyncEligible({ name: '#9049', createdAt: '2026-11-20T15:55:03Z' }), true);
+  assert.equal(shopifySyncEligible({ name: '#9048', createdAt: '2026-10-31T15:59:59Z' }), false);
+  assert.equal(shopifySyncEligible({ name: '#9048', createdAt: '2026-11-01T00:00:00+08:00' }), true);
 });
 
 test('the sync skips full refunds, archives existing Shopify orders, and keeps partial refunds and unrelated orders', async t => {
@@ -169,12 +167,15 @@ test('the sync skips full refunds, archives existing Shopify orders, and keeps p
   const unlinked = {id:base+'9044',name:'#9044',email:'Buyer@example.com',displayFinancialStatus:'REFUNDED'};
   const unlinkedPartial = {id:base+'9043',name:'#9043',email:unlinked.email,displayFinancialStatus:'PARTIALLY_REFUNDED',
     netPaymentSet:{shopMoney:{ amount:'335.00', currencyCode:'CNY' }}};
+  const novemberOrder = { ...current, id:base+'9010', name:'#9010', email:'november@example.com',
+    displayFinancialStatus:'PAID', createdAt:'2026-11-04T10:00:00Z' };
   const oldLocal = store.importShopifyOrder({ id: legacy.id, order_no: '#9040', product_name: '旧订单', quantity: 1 });
   store.put('orders', { ...oldLocal, current_step: 'production' });
   store.put('orders', { id: 'historical-without-amount', shopify_order_id: '9030', order_no: '#9030', current_step:'production' });
   store.put('orders', { id: 'manual-same-number', order_no: '#9052', current_step: 'production' });
   store.put('orders', {id:'unlinked-full',order_no:'#9044',current_step:'rendering',customer_info:'buyer@example.com'});
   store.put('orders', {id:'unlinked-partial',order_no:'#9043',current_step:'production',customer_info:'buyer@example.com'});
+  store.put('orders', {id:'november-order',order_no:'#9010',current_step:'production',customer_info:'november@example.com'});
   // Historical duplicates can predate the normalized order number guard.
   const unrelated={id:'unrelated-contact',order_no:'9044',current_step:'production',customer_info:'other@example.com'};
   store.db.prepare("INSERT INTO records(table_name,record_id,data) VALUES ('orders',?,?)").run(unrelated.id,JSON.stringify(unrelated));
@@ -183,17 +184,19 @@ test('the sync skips full refunds, archives existing Shopify orders, and keeps p
   const calls = [];
   let tick;
   runInNewContext(worker + "\nstartShopifySync(store,{SHOPIFY_ORDER_SHOP:'example.myshopify.com',SHOPIFY_ORDER_TOKEN:'test-only'});", {
-    store, AbortSignal, SHOPIFY_IMPORT_START, SHOPIFY_EXPLICIT_ORDER_NUMBERS, shopifySyncEligible, shopifyLineSummary, shopifyVariantChoices, shopifyExtraCostLine, shopifyOrderMoney, beijingOrderDate,
+    store, AbortSignal, SHOPIFY_IMPORT_START, shopifySyncEligible, shopifyLineSummary, shopifyVariantChoices, shopifyExtraCostLine, shopifyOrderMoney, beijingOrderDate,
     shopifyGraphqlErrorDetail, shopifyCustomerInfo, console: { log() {}, warn(...args) { throw Error(args.join(' ')); } },
     setInterval(callback, interval) { assert.equal(interval, 5 * 60 * 1000); tick = callback; return { unref() {} }; },
     async fetch(_url, request) {
       const { query, variables } = JSON.parse(request.body);
       calls.push({ query, variables });
-      const orderNodes=variables.query?.startsWith('created_at:')?[current,freshFull,feeOnly]:
+      const dateSweep = variables.query?.startsWith('created_at:');
+      const firstPage = dateSweep && !variables.after;
+      const orderNodes=dateSweep?(firstPage?[novemberOrder]:[current,freshFull,feeOnly]):
         variables.query==='financial_status:refunded'?[unlinked,unlinkedPartial]:
         query.includes('ReconcileHistoricalOrderAmounts')?[unlinkedPartial]:[];
       const data = query.includes('ImportedOrderRefundStatus') ? { nodes: [legacy, historical, null] } : {
-        orders: { nodes:orderNodes, pageInfo: { hasNextPage: false } }
+        orders: { nodes:orderNodes, pageInfo: { hasNextPage: firstPage, endCursor: firstPage ? 'next' : null } }
       };
       return { ok: true, json: async () => ({ data }) };
     }
@@ -207,6 +210,10 @@ test('the sync skips full refunds, archives existing Shopify orders, and keeps p
   assert.equal(partial.quantity,2);
   assert.equal(partial.order_total_usd,'100');
   assert.equal(byId('historical-without-amount').order_total_usd,'815.45');
+  assert.equal(byId('november-order').order_total_usd,'130');
+  assert.equal(byId('november-order').shopify_order_id,novemberOrder.id);
+  assert.equal(byId('november-order').current_step,'production');
+  assert.equal(rows().filter(row=>row.order_no===novemberOrder.name).length,1);
   store.put('orders',{...partial,order_total_usd:'120'});
   current.netPaymentSet.presentmentMoney.amount='87.50';
   await tick();

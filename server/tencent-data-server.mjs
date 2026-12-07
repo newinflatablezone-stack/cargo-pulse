@@ -3,7 +3,7 @@ import { isIP } from 'node:net';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { dirname, extname, join, normalize } from 'node:path';
-import { TencentDataStore, TABLES, isPublicRequest, lookupCustomerTracking, shopifyLineSummary, shopifyVariantChoices, shopifyGraphqlErrorDetail, shopifyCustomerInfo, SHOPIFY_IMPORT_START, SHOPIFY_EXPLICIT_ORDER_NUMBERS, shopifySyncEligible, shopifyExtraCostLine, shopifyOrderMoney, beijingOrderDate, SHIPPING_START_STEPS, shippingFinancialFields } from './tencent-data-core.mjs';
+import { TencentDataStore, TABLES, isPublicRequest, lookupCustomerTracking, shopifyLineSummary, shopifyVariantChoices, shopifyGraphqlErrorDetail, shopifyCustomerInfo, SHOPIFY_IMPORT_START, shopifySyncEligible, shopifyExtraCostLine, shopifyOrderMoney, beijingOrderDate, SHIPPING_START_STEPS, shippingFinancialFields } from './tencent-data-core.mjs';
 
 const PORT = Number(process.env.PORT || 8788);
 const DATA_DIR = process.env.CARGO_PULSE_DATA_DIR || '/var/lib/cargo-pulse/data';
@@ -657,9 +657,6 @@ const server = http.createServer((req, res) => {
 // Deadline reminders and retry delivery run in the dedicated systemd worker.
 // Keeping those provider calls out of this process protects the core API.
 
-// General sync stays at Beijing time 2026-11-21 00:00 (SHOPIFY_IMPORT_START).
-// Order 9050 is five minutes earlier and is requested by name, not by moving
-// that window backward.
 const period = 5 * 60 * 1000;
 const orderQuery = `query ImportOrders($query: String!, $after: String) {
   orders(first: 25, after: $after, query: $query, sortKey: CREATED_AT) {
@@ -808,9 +805,10 @@ function startShopifySync(store, env = process.env) {
               archived+=store.archiveFullyRefundedShopifyOrder(order);
               continue;
             }
+            const eligible = shopifySyncEligible(order);
             const money = shopifyOrderMoney(order);
-            if (store.syncShopifyOrderMoney(order, money)) amountUpdates++;
-            if(!shopifySyncEligible(order)||!store.shopifyOrderNeedsRefresh(order.name, order.id, true))continue;
+            if (store.syncShopifyOrderMoney(order, money, { matchLegacy: eligible })) amountUpdates++;
+            if(!eligible||!store.shopifyOrderNeedsRefresh(order.name, order.id, true))continue;
             let connection=order.lineItems;
             const items=[...connection.nodes];
             while(connection.pageInfo.hasNextPage){
@@ -827,7 +825,6 @@ function startShopifySync(store, env = process.env) {
       }
       try {
         await importSearch("created_at:>='"+SHOPIFY_IMPORT_START+"'");
-        for (const number of SHOPIFY_EXPLICIT_ORDER_NUMBERS) await importSearch('name:#'+number);
       } catch (error) {
         console.warn('Shopify 自动导入失败',error.message);
       }
@@ -887,7 +884,7 @@ function startShopifySync(store, env = process.env) {
           console.warn('Shopify 历史订单金额核对失败', error.message);
         }
       }
-      if(changed) console.log('Shopify 自北京时间 2026-11-21 00:00 起、以及指定的 9050，系统中尚未建档的订单已写入待业务员认领下单：'+changed+' 单');
+      if(changed) console.log('Shopify 订单已导入或补齐认领信息：'+changed+' 单');
       if(archived) console.log('Shopify 全额退款订单移入回收站：'+archived+' 单');
       if (amountUpdates) console.log('Shopify 已有订单金额核对更新：'+amountUpdates+' 单');
     }catch(error){console.warn('Shopify 自动导入失败',error.message);}

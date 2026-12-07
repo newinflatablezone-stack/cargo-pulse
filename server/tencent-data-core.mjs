@@ -129,16 +129,11 @@ function customerEntryLabel(value) {
   return Number.isFinite(timestamp)?'录入于 '+customerEntryTime.format(timestamp):'录入日期未记录';
 }
 const orderNumberKey = value => String(value || '').trim().replace(/^#\s*/, '').toLowerCase();
-// Beijing time 2026-11-21 00:00. General sync stays on this instant.
-// #9050 was created at 2026-11-20T15:55:03Z, five minutes earlier, and is the
-// only order pulled in addition to the window.
-export const SHOPIFY_IMPORT_START = '2026-11-20T16:00:00Z';
-export const SHOPIFY_EXPLICIT_ORDER_NUMBERS = ['9050'];
+// 2026-11-01 00:00 in the ERP's UTC+8 business timezone.
+export const SHOPIFY_IMPORT_START = '2026-10-31T16:00:00Z';
 
 export function shopifySyncEligible(order) {
   if (order?.requiresShipping === false || order?.displayFinancialStatus === 'REFUNDED') return false;
-  const number = orderNumberKey(order?.name ?? order?.order_no);
-  if (SHOPIFY_EXPLICIT_ORDER_NUMBERS.includes(number)) return true;
   const created = Date.parse(order?.createdAt);
   return Number.isFinite(created) && created >= Date.parse(SHOPIFY_IMPORT_START);
 }

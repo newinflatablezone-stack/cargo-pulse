@@ -613,31 +613,34 @@ function filledOrderListAmount(field,amount){
 
 function equipmentSummary(entries=[]){
  if(entries.some(row=>!row.quantity||!row.watts))return '';
- return entries.map(({type,quantity,watts})=>[type,quantity&&`${quantity} 台`,watts&&`${watts} W`].filter(Boolean).join(' ')).filter(Boolean).join('、');
+ return entries.map(({type,quantity,watts,model_label})=>[model_label||[type,watts&&`${watts} W`].filter(Boolean).join(' '),quantity&&`${quantity} 台`].filter(Boolean).join(' ')).filter(Boolean).join('、');
 }
 
-function equipmentSpecFields(spec={}){
+function equipmentSpecFields(models,spec={}){
+ const options=models.map(model=>`<option value="${esc(model.id)}" ${spec.model===model.id?'selected':''}>${esc(model.label)}</option>`).join('');
  return `<div class="order-equipment-spec">
    <label>数量<sup aria-hidden="true">*</sup><input name="quantity" type="number" aria-required="true" min="1" max="1000000" step="1" value="${esc(spec.quantity??'')}"></label>
-   <label>功率（W）<sup aria-hidden="true">*</sup><input name="watts" type="number" aria-required="true" min="1" max="1000000" step="1" value="${esc(spec.watts??'')}"></label>
+   <label>型号（W）<sup aria-hidden="true">*</sup><select name="model" aria-required="true"><option value="">${!spec.model&&spec.watts?`原 ${esc(spec.watts)}W，请选型号`:'请选择型号'}</option>${options}</select></label>
    <button type="button" class="secondary" data-remove-spec aria-label="删除这组">×</button>
  </div>`;
 }
 
-function mountShippingEquipment(fields,rows,onRemove){
+function mountShippingEquipment(fields,rows,models,onRemove){
  const editable=rows.filter(row=>!row.excluded);
  if(!editable.length){fields.textContent='订单注明无需气泵／风机。';return ()=>[]}
  fields.innerHTML=editable.map(row=>`<section class="order-equipment-line" data-equipment-line>
   <strong>${esc(row.product_name||'产品')}${row.type?' · '+esc(row.type):''}</strong>
   ${row.type?'':`<label class="shipping-no-equipment"><input type="checkbox" data-no-equipment ${row.none?'checked':''}> 此产品无需气泵／风机</label>`}
-  <div data-equipment-specs>${(row.specs.length?row.specs:[{}]).map(equipmentSpecFields).join('')}</div>
+  <div data-equipment-specs>${(row.specs.length?row.specs:[{}]).map(spec=>equipmentSpecFields(models.filter(model=>!row.type||row.type===model.type),spec)).join('')}</div>
   <button type="button" class="secondary" data-add-spec>添加一组</button>
  </section>`).join('');
  const controls=[...fields.querySelectorAll('[data-equipment-line]')].map((line,index)=>{
+  const row=editable[index];
+  const choices=models.filter(model=>!row.type||row.type===model.type);
   const specs=line.querySelector('[data-equipment-specs]'), add=line.querySelector('[data-add-spec]'), none=line.querySelector('[data-no-equipment]');
   add.onclick=()=>{
    if(specs.childElementCount>=100)return;
-   specs.insertAdjacentHTML('beforeend',equipmentSpecFields());
+   specs.insertAdjacentHTML('beforeend',equipmentSpecFields(choices));
    specs.lastElementChild.querySelector('input').focus();
   };
   specs.onclick=event=>{
@@ -647,16 +650,16 @@ function mountShippingEquipment(fields,rows,onRemove){
   if(none){
    none.onchange=()=>{
     specs.hidden=add.hidden=none.checked;
-    for(const input of specs.querySelectorAll('input'))input.disabled=none.checked;
+    for(const control of specs.querySelectorAll('input,select'))control.disabled=none.checked;
    };
    none.onchange();
   }
-  return {key:editable[index].key,specs,none};
+  return {key:row.key,specs,none};
  });
- return ()=>controls.map(({key,specs,none})=>({
+ return (requireEveryGroup=false)=>controls.map(({key,specs,none})=>({
   key,none:Boolean(none?.checked),specs:none?.checked?[]:[...specs.children].map(spec=>({
-   quantity:spec.querySelector('[name=quantity]').value,watts:spec.querySelector('[name=watts]').value
-  })).filter(spec=>spec.quantity||spec.watts)
+   quantity:spec.querySelector('[name=quantity]').value,model:spec.querySelector('[name=model]').value
+  })).filter(spec=>requireEveryGroup||spec.quantity||spec.model)
  }));
 }
 
@@ -681,7 +684,7 @@ function prepareShippingFinancials(form,order){
    status.textContent='正在读取发货资料…';
    loading=orderFinancialRequest(order.id,'shipping_form').then(result=>{
     input.value=result.freight_cost??'';
-    details={version:result.version,read:mountShippingEquipment(panel.querySelector('[data-equipment-fields]'),result.rows)};
+    details={version:result.version,read:mountShippingEquipment(panel.querySelector('[data-equipment-fields]'),result.rows,result.models)};
     status.textContent='';
    }).catch(error=>{
     loading=null;
@@ -707,9 +710,9 @@ function prepareShippingFinancials(form,order){
   if(!required())return null;
   await ensure();
   if(!input.value.trim()||!input.reportValidity())throw Error('请填写运费（人民币）');
-  const items=details.read();
-  if(items.some(item=>!item.none&&(!item.specs.length||item.specs.some(spec=>!spec.quantity||!spec.watts)))){
-   throw Error('请为每个产品填写气泵／风机的数量和功率（W）');
+  const items=details.read(true);
+  if(items.some(item=>!item.none&&(!item.specs.length||item.specs.some(spec=>!spec.quantity||!spec.model)))){
+   throw Error('请为每个产品选择气泵／风机型号并填写数量');
   }
   return {freight_cost:input.value,equipment:{version:details.version,items}};
  }};
@@ -729,20 +732,20 @@ async function openOrderEquipment(button,order){
   let version=loaded.version;
   if(!dialog.open||!form.isConnected)return;
   status.textContent='';
-  const readItems=mountShippingEquipment(fields,loaded.rows,()=>void saveChanges());
+  const readItems=mountShippingEquipment(fields,loaded.rows,loaded.models,()=>void saveChanges());
   let committed=JSON.stringify(readItems());
   let pending;
   async function flushChanges(){
    while(form.isConnected&&dialog.open&&session?.user?.id===activeUser){
     const items=readItems();
     const signature=JSON.stringify(items);
-    if(!form.checkValidity()||items.some(item=>item.specs.some(spec=>!spec.quantity||!spec.watts))){
-     status.textContent='每组数量和功率（W）均为必填。';
-     return false;
-    }
     if(signature===committed){
      status.textContent='';
      return true;
+    }
+    if(!form.checkValidity()||items.some(item=>item.specs.some(spec=>!spec.quantity||!spec.model))){
+     status.textContent='请为每组选择型号并填写数量。';
+     return false;
     }
     status.textContent='正在保存…';
     try{

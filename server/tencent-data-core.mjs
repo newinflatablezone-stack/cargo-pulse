@@ -175,6 +175,32 @@ function orderProductKeys(order, products) {
   });
 }
 
+const EQUIPMENT_MODELS = [
+  { id:'blower-500', type:'风机', watts:'500', label:'500W 风机', price:650 },
+  { id:'blower-680', type:'风机', watts:'680', label:'680W 风机', price:700 },
+  { id:'blower-750', type:'风机', watts:'750', label:'750W 风机', price:750 },
+  { id:'blower-950', type:'风机', watts:'950', label:'950W 风机', price:850 },
+  { id:'blower-1100-standard', type:'风机', watts:'1100', label:'1100W 普通风机', price:1000 },
+  { id:'blower-1100-commercial', type:'风机', watts:'1100', label:'1100W 商用风机', price:1200 },
+  { id:'blower-1500-commercial', type:'风机', watts:'1500', label:'1500W 商用风机', price:1400 },
+  { id:'pump-500', type:'气泵', watts:'500', label:'500W 气泵', price:350 },
+  { id:'pump-800', type:'气泵', watts:'800', label:'800W 气泵', price:450 },
+  { id:'pump-1200', type:'气泵', watts:'1200', label:'1200W 气泵', price:600 },
+  { id:'pump-1800', type:'气泵', watts:'1800', label:'1800W 气泵', price:900 }
+];
+const EQUIPMENT_BY_ID = new Map(EQUIPMENT_MODELS.map(model=>[model.id,model]));
+const EQUIPMENT_OPTIONS = EQUIPMENT_MODELS.map(({id,type,label})=>({id,type,label}));
+
+function equipmentModelForSpec(type, spec) {
+  if (spec.model) {
+    const model = EQUIPMENT_BY_ID.get(spec.model);
+    return model && (!type || type===model.type) ? model : null;
+  }
+  if (!type) return null;
+  const matches = EQUIPMENT_MODELS.filter(model=>model.type===type && model.watts===String(spec.watts));
+  return matches.length===1 ? matches[0] : null;
+}
+
 function orderEquipmentRows(order, products) {
   return orderProductKeys(order, products).map(({key,fallback},index) => {
     const product = products[index];
@@ -192,6 +218,10 @@ function orderEquipmentRows(order, products) {
         specs = [{ quantity:Number.isSafeInteger(quantity) && quantity > 0 ? quantity : null, watts:saved.watts }];
       }
     }
+    specs = specs.map(spec=>{
+      const model = equipmentModelForSpec(type,spec);
+      return model ? {...spec,model:model.id} : spec;
+    });
     return { key, product_name: product.product_name || '', excluded, none:!excluded&&!type&&saved?.none===true, type, specs };
   });
 }
@@ -199,7 +229,10 @@ function orderEquipmentRows(order, products) {
 function equipmentForFinance(rows) {
   return rows.flatMap(({product_name, type, specs}) => {
     if (!specs.length) return type ? [{ product_name,type,quantity:null,watts:null }] : [];
-    return specs.map(({quantity,watts})=>({product_name,type,quantity,watts}));
+    return specs.map(({quantity,watts,model})=>{
+      const choice = EQUIPMENT_BY_ID.get(model);
+      return {product_name,type:choice?.type || type,quantity,watts,...(choice ? {model_label:choice.label} : {})};
+    });
   });
 }
 
@@ -212,6 +245,10 @@ function financeBlowerCount(products, equipment) {
   let blower_count_incomplete = products.length === 0;
   for (const [index, product] of products.entries()) {
     const { type, excluded, none, specs } = equipment[index];
+    if (specs.length && specs.every(spec=>spec.model && Number.isSafeInteger(spec.quantity) && spec.quantity > 0)) {
+      blower_count += specs.reduce((total,spec)=>total+(EQUIPMENT_BY_ID.get(spec.model)?.type==='风机' ? spec.quantity : 0),0);
+      continue;
+    }
     const recorded = specs.length && specs.every(spec=>Number.isSafeInteger(spec.quantity) && spec.quantity > 0);
     const quantity = recorded ? specs.reduce((total,spec)=>total+spec.quantity,0) : Number(product.quantity);
     if ((!type && !excluded && !none) || (type === '风机' && (!Number.isSafeInteger(quantity) || quantity < 1))) {
@@ -221,6 +258,18 @@ function financeBlowerCount(products, equipment) {
     }
   }
   return { blower_count, blower_count_incomplete };
+}
+
+function catalogEquipmentCost({excluded,none,type,specs}) {
+  if (excluded || none) return '0';
+  if (!specs.length) return null;
+  let total = 0;
+  for (const spec of specs) {
+    const model = equipmentModelForSpec(type,spec);
+    if (!model || !Number.isSafeInteger(spec.quantity) || spec.quantity < 1 || spec.quantity > 1000000) return null;
+    total += model.price * spec.quantity;
+  }
+  return String(total);
 }
 
 export function shopifyLineSummary(items) {
@@ -416,7 +465,7 @@ export function shippingRequiresFinancials(value) {
 function equipmentDetails(order) {
   const items = Array.isArray(order.products) ? order.products.filter(Boolean) : [];
   const rows = orderEquipmentRows(order,items.length?items:[order]);
-  return {rows,version:orderEquipmentVersion(rows)};
+  return {rows,version:orderEquipmentVersion(rows),models:EQUIPMENT_OPTIONS};
 }
 
 function readEquipmentUpdate(order,input,required) {
@@ -439,13 +488,13 @@ function readEquipmentUpdate(order,input,required) {
     for(const spec of item.specs){
       if(!spec||typeof spec!=='object') fail('请核对产品配件');
       const quantity=parseWeeklyStoredNumber(spec.quantity,true,'配件数量');
-      const watts=parseWeeklyStoredNumber(spec.watts,true,'配件功率');
-      if(quantity===null&&watts===null)continue;
+      if(!required&&quantity===null&&!spec.model)continue;
       if(quantity===null||Number(quantity)<=0||Number(quantity)>1000000) fail('配件数量须填有效的正整数');
-      if(watts===null||Number(watts)<=0||Number(watts)>1000000) fail('配件功率须填有效的正整数（W）');
-      specs.push({quantity:Number(quantity),watts});
+      const model=EQUIPMENT_BY_ID.get(spec.model);
+      if(!model || (row.type && model.type!==row.type)) fail('请为每组气泵／风机选择正确的型号');
+      specs.push({quantity:Number(quantity),watts:model.watts,model:model.id});
     }
-    if(required&&!specs.length) fail((row.product_name||'该产品')+'：请填写气泵／风机的数量和功率');
+    if(required&&!specs.length) fail((row.product_name||'该产品')+'：请选择气泵／风机型号并填写数量');
     if(specs.length||row.type)order_equipment[row.key]={type:row.type,specs};
   }
   return order_equipment;
@@ -1068,7 +1117,7 @@ export class TencentDataStore {
       const products = Array.isArray(order.products) ? order.products.filter(Boolean) : [];
       const equipment = orderEquipmentRows(order, products.length ? products : [order]);
       visible.equipment_available = equipment.some(row => !row.excluded);
-      visible.equipment_summary = equipmentForFinance(equipment).map(({type,quantity,watts}) => ({type,quantity,watts}));
+      visible.equipment_summary = equipmentForFinance(equipment).map(({product_name,...spec}) => spec);
     }
     return visible;
   }
@@ -1160,16 +1209,23 @@ export class TencentDataStore {
     ).map(row=>row.object_path);
   }
 
-  financeCostRows(order, products) {
+  financeCostRows(order, products, equipment = orderEquipmentRows(order,products)) {
     const empty = {product_cost:null, blower_cost:null};
     const legacy = this.db.prepare('SELECT product_cost,blower_cost FROM finance_order_costs WHERE order_id=?').get(order.id) || empty;
     const entries = this.db.prepare('SELECT product_key,product_cost,blower_cost FROM finance_product_costs WHERE order_id=?').all(order.id);
     const byKey = new Map(entries.map(({product_key,...costs})=>[product_key,costs]));
     const byProduct = entries.length>0;
-    const lines = orderProductKeys(order,products).map(({key,fallback})=>({
-      key,costs:byKey.get(key) || byKey.get(fallback) || (!byProduct&&products.length===1 ? legacy : empty)
-    }));
-    return {legacy,byProduct,lines,total_cost:sumFinanceCosts(lines)};
+    const keys = orderProductKeys(order,products);
+    const storageKeys = new Map();
+    const lines = equipment.map((row,index)=>{
+      const {key,fallback}=keys[index];
+      const storageKey=byKey.has(key) || !byKey.has(fallback) ? key : fallback;
+      storageKeys.set(key,storageKey);
+      const existing=byKey.get(storageKey) || (!byProduct&&products.length===1 ? legacy : empty);
+      const blower_cost=catalogEquipmentCost(row) ?? existing.blower_cost;
+      return {key,costs:{product_cost:existing.product_cost,blower_cost}};
+    });
+    return {legacy,byProduct,lines,storageKeys,total_cost:sumFinanceCosts(lines)};
   }
 
   financeOrders(userId, input = {}) {
@@ -1222,7 +1278,7 @@ export class TencentDataStore {
         const products = items.length ? items : [{ ...order, image_urls:order.shopify_image_urls, image_paths:paths }];
         const physicalProducts = items.length ? items : [order];
         const equipment = orderEquipmentRows(order, physicalProducts);
-        const costs = this.financeCostRows(order,physicalProducts);
+        const costs = this.financeCostRows(order,physicalProducts,equipment);
         const suppliers = [...suppliersByOrder.get(order.id)];
         const hasProductAssignments = items.some(item => typeof item.factory_name==='string' && item.factory_name.trim());
         const sharedSupplier = suppliers.length===1 && (!hasProductAssignments || products.length===1) ? suppliers[0] : null;
@@ -1255,9 +1311,8 @@ export class TencentDataStore {
     if (input.action==='save') {
       const order=orders.find(row=>row.id===input.id);
       if (!order) fail('订单不存在或已删除',404);
-      if (!Object.hasOwn(input,'product_cost')||!Object.hasOwn(input,'blower_cost')) fail('请提交两项成本');
+      if (!Object.hasOwn(input,'product_cost')) fail('请提交产品成本');
       const product_cost=parseWeeklyStoredNumber(input.product_cost,false,'产品成本');
-      const blower_cost=parseWeeklyStoredNumber(input.blower_cost,false,'气泵／风机成本');
       const items=Array.isArray(order.products)?order.products.filter(Boolean):[];
       const products=items.length?items:[order];
       const costs=this.financeCostRows(order,products);
@@ -1265,18 +1320,19 @@ export class TencentDataStore {
         const key=input.product_key ?? (costs.lines.length===1?costs.lines[0].key:null);
         const line=costs.lines.find(line=>line.key===key);
         if (!line) fail('产品明细已更新，请刷新后重试',409);
-        if (product_cost===null && blower_cost===null && !present(line.costs.product_cost) && !present(line.costs.blower_cost)) {
-          return {product_cost,blower_cost,total_cost:costs.total_cost};
+        if (product_cost===null && !present(line.costs.product_cost)) {
+          return {...line.costs,total_cost:costs.total_cost};
         }
-        this.db.prepare(`INSERT INTO finance_product_costs(order_id,product_key,product_cost,blower_cost) VALUES (?,?,?,?)
-          ON CONFLICT(order_id,product_key) DO UPDATE SET product_cost=excluded.product_cost,blower_cost=excluded.blower_cost`)
-          .run(order.id,key,product_cost,blower_cost);
-        return {product_cost,blower_cost,total_cost:this.financeCostRows(order,products).total_cost};
+        this.db.prepare(`INSERT INTO finance_product_costs(order_id,product_key,product_cost) VALUES (?,?,?)
+          ON CONFLICT(order_id,product_key) DO UPDATE SET product_cost=excluded.product_cost`)
+          .run(order.id,costs.storageKeys.get(key),product_cost);
+        return {product_cost,blower_cost:line.costs.blower_cost,total_cost:this.financeCostRows(order,products).total_cost};
       }
       if (Object.hasOwn(input,'product_key') && input.product_key!==costs.lines[0].key) fail('产品明细已更新，请刷新后重试',409);
-      this.db.prepare(`INSERT INTO finance_order_costs(order_id,product_cost,blower_cost) VALUES (?,?,?)
-        ON CONFLICT(order_id) DO UPDATE SET product_cost=excluded.product_cost,blower_cost=excluded.blower_cost`)
-        .run(input.id,product_cost,blower_cost);
+      const blower_cost=costs.lines[0].costs.blower_cost;
+      this.db.prepare(`INSERT INTO finance_order_costs(order_id,product_cost) VALUES (?,?)
+        ON CONFLICT(order_id) DO UPDATE SET product_cost=excluded.product_cost`)
+        .run(input.id,product_cost);
       return {product_cost,blower_cost,total_cost:sumFinanceCosts([{costs:{product_cost,blower_cost}}])};
     }
     fail('不支持的财务操作');
@@ -1301,7 +1357,7 @@ export class TencentDataStore {
       if (input.action === 'equipment' || input.action === 'save_equipment') {
         if (!orderIsInAmountList(order) && !shippingRequiresFinancials(order.shipped_at) && !order.order_equipment) fail('这笔订单不在补录范围内', 400);
         if (input.action === 'equipment') return equipmentDetails(order);
-        const order_equipment=readEquipmentUpdate(order,input,false);
+        const order_equipment=readEquipmentUpdate(order,input,shippingRequiresFinancials(order.shipped_at));
         const saved=this.put('orders',{...order,order_equipment});
         const {rows,version}=equipmentDetails(saved);
         return {summary:equipmentForFinance(rows),version};

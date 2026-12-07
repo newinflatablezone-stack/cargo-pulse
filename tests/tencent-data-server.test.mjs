@@ -146,7 +146,14 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
     const shipRow=async id=>(await (await fetch(baseUrl+'/rest/v1/orders?id=eq.'+id,{headers:followerHeaders})).json())[0];
     assert.equal((await shipRow('ship-required')).current_step,'production');
     const shippingForm=await (await shipRpc('order_financials',{id:'ship-required',action:'shipping_form'})).json();
-    const financials={freight_cost:'0',equipment:{version:shippingForm.version,items:[{key:shippingForm.rows[0].key,specs:[{quantity:2,watts:400}]}]}};
+    assert.deepEqual(shippingForm.models.map(({label})=>label),[
+      '500W 风机','680W 风机','750W 风机','950W 风机','1100W 普通风机','1100W 商用风机','1500W 商用风机',
+      '500W 气泵','800W 气泵','1200W 气泵','1800W 气泵'
+    ]);
+    const group={quantity:2,model:'pump-800',watts:'1',price:'1'};
+    const shippingItems=specs=>({freight_cost:'0',equipment:{version:shippingForm.version,items:[{key:shippingForm.rows[0].key,specs}]}});
+    assert.equal((await transitionShip('ship-required',start,shippingItems([group,{}]))).status,400);
+    const financials=shippingItems([group]);
     assert.equal((await transitionShip('ship-required',start,financials)).status,200);
     assert.equal((await shipRow('ship-required')).freight_cost,'0');
     assert.equal((await transitionShip('ship-before','2026-12-06T15:59:59.000Z')).status,200);
@@ -217,7 +224,9 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
     const shippedFinance=(await financeList('SHIP-NEW')).orders[0];
     assert.equal(shippedFinance.freight_cost,'0');
     assert.deepEqual(shippedFinance.products[0].equipment.map(({type,quantity,watts})=>({type,quantity,watts})),
-      [{type:'气泵',quantity:2,watts:'400'}]);
+      [{type:'气泵',quantity:2,watts:'800'}]);
+    const shippedSave=await post('finance_orders',financeHeaders,{action:'save',id:shippedFinance.id,product_cost:'250.50'});
+    assert.deepEqual(await shippedSave.json(),{product_cost:'250.5',blower_cost:'900',total_cost:'1150.5'});
     const expectedProduct={product_name:'滑梯',size:'4m\n5m',quantity:2,requirements:'蓝色',blower:'包风机',factory_name:'工厂一',
       supplier:'工厂一',blower_count:2,blower_count_incomplete:false,equipment_excluded:false,
       equipment:[{product_name:'滑梯',type:'风机',quantity:null,watts:null}],
@@ -246,8 +255,8 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
     const distinctSaves=await Promise.all([saveLine(first.key,'11.75','5'),saveLine(second.key,'70','0')]);
     assert.deepEqual(distinctSaves.map(response=>response.status),[200,200]);
     assert.deepEqual((await financeList('MULTI-1')).orders[0].product_cost_rows.slice(0,2),[
-      {key:first.key,costs:{product_cost:'11.75',blower_cost:'5'}},
-      {key:second.key,costs:{product_cost:'70',blower_cost:'0'}}
+      {key:first.key,costs:{product_cost:'11.75',blower_cost:null}},
+      {key:second.key,costs:{product_cost:'70',blower_cost:null}}
     ]);
     const legacy=(await financeList('LEGACY-1')).orders[0];
     assert.deepEqual(legacy.suppliers,['工厂一','工厂二']);
@@ -264,9 +273,9 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
       action:'save',id:'finance-order',product_cost,blower_cost
     });
     assert.equal((await financeSave('-1','10')).status,400);
-    assert.deepEqual(await (await financeSave('325.50','0')).json(),{product_cost:'325.5',blower_cost:'0',total_cost:'325.5'});
-    assert.deepEqual(await (await financeSave('320','18.25')).json(),{product_cost:'320',blower_cost:'18.25',total_cost:'338.25'});
-    assert.deepEqual((await financeList('滑梯')).orders[0].costs,{product_cost:'320',blower_cost:'18.25'});
+    assert.deepEqual(await (await financeSave('325.50','0')).json(),{product_cost:'325.5',blower_cost:null,total_cost:null});
+    assert.deepEqual(await (await financeSave('320','18.25')).json(),{product_cost:'320',blower_cost:null,total_cost:null});
+    assert.deepEqual((await financeList('滑梯')).orders[0].costs,{product_cost:'320',blower_cost:null});
     const original=await (await fetch(baseUrl+'/rest/v1/orders?id=eq.finance-order',{headers:supervisorHeaders})).json();
     assert.equal(original[0].customer_info,'private@example.com');
     assert.equal(original[0].product_cost,undefined);

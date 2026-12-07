@@ -36,6 +36,8 @@
 .finance-cost{display:grid;grid-template-columns:repeat(2,minmax(80px,1fr)) auto;gap:8px;align-items:end;min-width:275px}
 .finance-cost label{display:grid;gap:4px;font-size:.85rem;color:#355a4c}
 .finance-cost input{width:100%;min-width:0;box-sizing:border-box}
+.finance-equipment-cost{display:grid;gap:4px;color:#355a4c;font-size:.85rem}
+.finance-equipment-cost output{min-height:2.25rem;display:flex;align-items:center;font-weight:600;font-variant-numeric:tabular-nums}
 .finance-cost-total{grid-column:1/-1;display:flex;justify-content:space-between;gap:12px;padding:7px 0 0;border-top:1px solid #e2ece6;color:#174438;font-weight:700;font-variant-numeric:tabular-nums}
 .finance-order-total{display:grid;gap:4px;margin-top:10px;font-size:.8rem;color:#355a4c}
 .finance-order-total output{font-variant-numeric:tabular-nums}

@@ -60,14 +60,13 @@ test('factory numbers are backfilled from December 1, unique, and reserved after
 test('the order owner edits the USD total, merchandisers edit freight, and only the supervisor sees the complete rate', t => {
   const { store, business, other, follower, supervisor } = fixture(t);
   const finance = store.upsertAccount({ email: 'costs@example.com', role: 'finance' });
-  const { id } = store.put('orders', { order_no: 'FIN-1', current_step: 'production', business_id: business.id, status: 'active' });
+  const { id } = store.put('orders', { order_no: 'FIN-1', current_step: 'production', business_id: business.id, status: 'active', blower:'不包风机' });
   const run = (who, action, values={}) => store.orderFinancials(who.id, { id, action, ...values });
-  const saveCosts = (product_cost, blower_cost) => store.financeOrders(finance.id, { id, action: 'save', product_cost, blower_cost });
-  saveCosts('100', '');
+  const saveCosts = product_cost => store.financeOrders(finance.id, { id, action: 'save', product_cost });
   assert.deepEqual(run(business, 'save_total', { order_total_usd: '100.00' }), { order_total_usd: '100' });
   assert.deepEqual(run(follower, 'save_freight', { freight_cost: '50' }), { freight_cost: '50' });
   assert.equal(run(supervisor, 'profit').profit_rate, null);
-  saveCosts('100', '0');
+  saveCosts('100');
   assert.equal(run(supervisor, 'profit').profit_rate, 150 / 650 * 0.95);
   assert.deepEqual(run(follower, 'save_freight', { freight_cost: '0' }), { freight_cost: '0' });
   assert.deepEqual(run(follower, 'freight'), { freight_cost: '0' });
@@ -85,7 +84,7 @@ test('the order owner edits the USD total, merchandisers edit freight, and only 
 test('supervisor profit uses complete product costs without adding the old order-level amount', t => {
   const { store, supervisor }=fixture(t);
   const finance=store.upsertAccount({email:'per-product-costs@example.com',role:'finance'});
-  const products=[{product_id:'a',product_name:'滑梯'},{product_id:'b',product_name:'城堡'}];
+  const products=[{product_id:'a',product_name:'滑梯',blower:'包风机'},{product_id:'b',product_name:'城堡',blower:'包气泵'}];
   const order=store.put('orders',{order_no:'COST-LINES',current_step:'production',order_total_usd:'100',freight_cost:'20',products});
   store.db.prepare('INSERT INTO finance_order_costs VALUES (?,?,?)').run(order.id,'75','5');
   const read=()=>store.financeOrders(finance.id,{action:'list'}).orders[0];
@@ -98,10 +97,15 @@ test('supervisor profit uses complete product costs without adding the old order
   assert.equal(rate(),null);
   assert.equal(save(first.key,'100.10','0').total_cost,null);
   assert.equal(rate(),null);
-  assert.equal(save(second.key,'50.20','5').total_cost,'155.3');
-  assert.equal(read().total_cost,'155.3');
-  assert.equal(rate(),(155.3+20)/650*0.95);
-  store.put('orders',{...order,products:[products[1],products[0]]});
+  assert.equal(save(second.key,'50.20','5').total_cost,null);
+  assert.equal(rate(),null);
+  const priced=store.put('orders',{...order,order_equipment:{
+    'id:a':{type:'风机',specs:[{quantity:1,watts:'1100',model:'blower-1100-standard'},{quantity:2,watts:'1100',model:'blower-1100-commercial'}]},
+    'id:b':{type:'气泵',specs:[{quantity:3,watts:'500',model:'pump-500'}]}
+  }});
+  assert.equal(read().total_cost,'4600.3');
+  assert.equal(rate(),(4600.3+20)/650*0.95);
+  store.put('orders',{...priced,products:[products[1],products[0]]});
   assert.deepEqual(read().product_cost_rows.map(row=>row.costs.product_cost),['50.2','100.1']);
   assert.equal(read().costs.product_cost,'75');
 });
@@ -148,7 +152,7 @@ test('merchandisers can fill missing freight on the December 1 order list and ed
   assert.equal(visible(follower,older).freight_cost,undefined);
 });
 
-test('merchandiser equipment and blower wattage reach finance by product and respect excluded equipment', t => {
+test('merchandiser equipment models reach finance by product and are priced by quantity', t => {
   const { store, business, follower } = fixture(t);
   const finance = store.upsertAccount({ email:'equipment-finance@example.com', role:'finance' });
   const products = [
@@ -165,51 +169,46 @@ test('merchandiser equipment and blower wattage reach finance by product and res
   assert.throws(() => request(business,'equipment'),{status:403});
   assert.throws(() => request(finance,'equipment'),{status:403});
   const items = [
-    {key:'id:a',specs:[{quantity:'2',watts:'750'},{quantity:'1',watts:'1100'}]},
-    {key:'id:c',specs:[{quantity:'3',watts:'400'},{quantity:'1',watts:'600'}]},
-    {key:'id:d',specs:[{quantity:'1',watts:'950'}]}
+    {key:'id:a',specs:[{quantity:'2',model:'blower-750'},{quantity:'1',model:'blower-1100-standard'}]},
+    {key:'id:c',specs:[{quantity:'3',model:'pump-500'},{quantity:'1',model:'pump-800'}]},
+    {key:'id:d',specs:[{quantity:'1',model:'blower-950'},{quantity:'2',model:'pump-1200'}]}
   ];
-  assert.throws(() => request(follower,'save_equipment',{version,items:[items[0],{...items[1],specs:[{quantity:'4',watts:'0'}]},items[2]]}),{status:400});
-  assert.throws(() => request(follower,'save_equipment',{version,items:[items[0],{...items[1],specs:[{quantity:'4',watts:''}]},items[2]]}),{status:400});
-  assert.throws(() => request(follower,'save_equipment',{version,items:[{...items[0],specs:[{quantity:'',watts:'750'}]},items[1],items[2]]}),{status:400});
+  assert.throws(() => request(follower,'save_equipment',{version,items:[items[0],{...items[1],specs:[{quantity:'4',model:'blower-750'}]},items[2]]}),{status:400});
+  assert.throws(() => request(follower,'save_equipment',{version,items:[items[0],{...items[1],specs:[{quantity:'4',model:''}]},items[2]]}),{status:400});
+  assert.throws(() => request(follower,'save_equipment',{version,items:[{...items[0],specs:[{quantity:'',model:'blower-750'}]},items[1],items[2]]}),{status:400});
   const firstSave=request(follower,'save_equipment',{version,items});
   assert.notEqual(firstSave.version,version);
   assert.throws(() => request(follower,'save_equipment',{version,items}),{status:409});
-  const nextItems=items.map((item,index)=>index===1?{...item,specs:[{quantity:'3',watts:'425'},item.specs[1]]}:item);
+  const nextItems=items.map((item,index)=>index===1?{...item,specs:[{quantity:'3',model:'pump-1800'},item.specs[1]]}:item);
   const nextSave=request(follower,'save_equipment',{version:firstSave.version,items:nextItems});
   assert.notEqual(nextSave.version,firstSave.version);
   const snapshot = store.homeCoreSnapshot(follower.id).orders[0];
   assert.equal(snapshot.order_equipment,undefined);
-  assert.deepEqual(snapshot.equipment_summary,[
-    {type:'风机',quantity:2,watts:'750'},
-    {type:'风机',quantity:1,watts:'1100'},
-    {type:'气泵',quantity:3,watts:'425'},
-    {type:'气泵',quantity:1,watts:'600'},
-    {type:'',quantity:1,watts:'950'}
-  ]);
+  const modelNames=['750W 风机','1100W 普通风机','1800W 气泵','800W 气泵','950W 风机','1200W 气泵'];
+  assert.deepEqual(snapshot.equipment_summary.map(item=>item.model_label),modelNames);
   const financeOrder = () => store.financeOrders(finance.id,{action:'list'}).orders[0];
-  assert.equal(financeOrder().blower_count,3);
-  assert.deepEqual(financeOrder().equipment,[
-    {product_name:'滑梯',type:'风机',quantity:2,watts:'750'},
-    {product_name:'滑梯',type:'风机',quantity:1,watts:'1100'},
-    {product_name:'气垫',type:'气泵',quantity:3,watts:'425'},
-    {product_name:'气垫',type:'气泵',quantity:1,watts:'600'},
-    {product_name:'城堡',type:'',quantity:1,watts:'950'}
-  ]);
+  assert.equal(financeOrder().blower_count,4);
+  assert.deepEqual(financeOrder().equipment.map(item=>item.model_label),modelNames);
+  assert.deepEqual(financeOrder().product_cost_rows.map(({costs})=>costs.blower_cost),['2500','0','3150','2050']);
   const saved = store.all('orders').find(row=>row.id===order.id);
   store.put('orders',{...saved,products:products.map((product,index)=>
     index===2?{...product,product_name:products[0].product_name}:product)});
   const [blower,,pump]=financeOrder().products;
   assert.equal(blower.product_name,pump.product_name);
   assert.deepEqual(blower.equipment.map(item=>[item.type,item.watts]),[['风机','750'],['风机','1100']]);
-  assert.deepEqual(pump.equipment.map(item=>[item.type,item.watts]),[['气泵','425'],['气泵','600']]);
+  assert.deepEqual(pump.equipment.map(item=>[item.type,item.watts]),[['气泵','1800'],['气泵','800']]);
   store.put('orders',{...saved,products:[{...products[0],blower:'不包风机'},...products.slice(1)]});
-  assert.equal(financeOrder().blower_count,0);
+  assert.equal(financeOrder().blower_count,1);
   assert.equal(financeOrder().equipment.some(item=>item.product_name==='滑梯'),false);
 
   store.put('orders',{...saved,order_equipment:{'id:a':{type:'风机',watts:'750'}}});
-  assert.deepEqual(request(follower,'equipment').rows[0].specs,[{quantity:2,watts:'750'}]);
-  assert.deepEqual(financeOrder().equipment[0],{product_name:'滑梯',type:'风机',quantity:2,watts:'750'});
+  assert.deepEqual(request(follower,'equipment').rows[0].specs,[{quantity:2,watts:'750',model:'blower-750'}]);
+  assert.equal(financeOrder().product_cost_rows[0].costs.blower_cost,'1500');
+  store.db.prepare('INSERT INTO finance_product_costs VALUES (?,?,?,?)').run(order.id,'id:a','200','1800');
+  store.put('orders',{...saved,order_equipment:{'id:a':{type:'风机',specs:[{quantity:2,watts:'1100'}]}}});
+  const fallback=store.financeOrders(finance.id,{action:'save',id:order.id,product_key:'id:a',product_cost:'250',blower_cost:'1'});
+  assert.equal(fallback.blower_cost,'1800');
+  assert.deepEqual(request(follower,'equipment').rows[0].specs,[{quantity:2,watts:'1100'}]);
 });
 
 test('saved manual drafts keep incomplete lines and images private until formal placement', t => {

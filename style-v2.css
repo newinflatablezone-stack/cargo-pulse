@@ -1297,7 +1297,8 @@ header nav{margin-left:auto}
 .order-equipment-line [data-equipment-specs]{display:grid;gap:8px}
 .order-equipment-line [hidden]{display:none}
 .order-equipment-line [data-add-spec]{justify-self:start}
-.order-equipment-spec{display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) auto;gap:8px;align-items:end}
+.order-equipment-spec{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) auto;gap:8px;align-items:end}
+.order-equipment-spec select{width:100%;min-width:0}
 .order-equipment-spec [data-remove-spec]{grid-column:-2}
 .order-equipment-line label{margin:0}
 .order-equipment-form [role=status]:empty{display:none}

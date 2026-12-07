@@ -272,6 +272,10 @@ async function rpc(req, res, name, body, user) {
     return send(res, 200, lookupCustomerTracking(store, typeof body?.p_email === 'string' ? body.p_email : ''));
   }
   if (!user) throw Object.assign(Error('请先登录'), { status: 401 });
+  if (name === 'finance_orders' || name === 'create_finance_account') {
+    if (req.method !== 'POST') throw Object.assign(Error('请使用 POST 请求'), {status:405});
+    return send(res,200,name==='finance_orders'?store.financeOrders(user.id,body):store.createFinanceAccount(user.id,body));
+  }
   if (name === 'customer_directory') {
     if (req.method !== 'POST') throw Object.assign(Error('请使用 POST 请求'), { status: 405 });
     return send(res, 200, store.customerDirectory(user.id, body));
@@ -558,6 +562,11 @@ async function handleRequest(req, res) {
     if (url.pathname.startsWith(FACTORY_IMAGE_PREFIX) && req.method === 'GET') return await serveFactoryExportImage(res, url);
     if (url.pathname.startsWith('/storage/v1/object/order-images/') && req.method === 'GET') return await serveObject(req, res, url);
     const user = isPublicRequest(url.pathname) ? store.session(bearer(req)) : requireUser(req);
+    if (user && store.isFinance(user.id)) {
+      const financeEndpoint = ['/rest/v1/rpc/home_core','/rest/v1/rpc/finance_orders'].includes(url.pathname);
+      const signProductImage = req.method==='POST' && url.pathname.startsWith('/storage/v1/object/sign/order-images/');
+      if (!financeEndpoint && !signProductImage) throw Object.assign(Error('财务账号仅可访问财务订单'), {status:403});
+    }
     if (url.pathname.startsWith('/storage/v1/')) return await storageRoute(req, res, url, user);
     const rpcMatch = /^\/rest\/v1\/rpc\/([a-z0-9_]+)$/.exec(url.pathname);
     if (rpcMatch) return rpc(req, res, rpcMatch[1], await readBody(req), user);

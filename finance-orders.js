@@ -1,0 +1,80 @@
+import { productRowsHtml } from './order-products.js';
+import './finance-orders.css';
+
+const escape=value=>String(value??'').replace(/[&<>"']/g,char=>({
+  '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+}[char]));
+
+export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProductImages}) {
+  root.innerHTML=`<header class="finance-header"><strong>财务订单</strong><button type="button" data-finance-exit>${escape(exitLabel)}</button></header>
+  <main class="finance-page" data-finance-page>
+    <form class="finance-search"><input name="query" type="search" aria-label="搜索订单" placeholder="搜索订单号或产品名称" maxlength="120"><button type="submit">搜索</button></form>
+    <p class="finance-status" role="status"></p><div class="finance-table-scroll"></div>
+    <nav class="finance-pages" aria-label="财务订单分页"></nav>
+  </main>`;
+  root.querySelector('[data-finance-exit]').onclick=onExit;
+  const page=root.querySelector('[data-finance-page]');
+  const search=page.querySelector('.finance-search'), status=page.querySelector('.finance-status');
+  const list=page.querySelector('.finance-table-scroll'), pagination=page.querySelector('.finance-pages');
+  const request=(action,fields)=>api('/rest/v1/rpc/finance_orders',{method:'POST',body:JSON.stringify({action,...fields})});
+  let revision=0, query='';
+
+  function costLabel(name,label,value) {
+    return `<label>${label}<input name="${name}" inputmode="decimal" value="${escape(value)}" maxlength="16" autocomplete="off"></label>`;
+  }
+
+  async function load(pageNumber) {
+    const current=++revision;
+    status.textContent='正在读取订单…';
+    try {
+      const result=await request('list',{page:pageNumber,query});
+      if(!page.isConnected||current!==revision)return;
+      status.textContent=`共 ${result.total} 个订单`;
+      list.innerHTML=result.orders.length?`<table><thead><tr><th>订单号</th><th>订单内容</th><th>产品成本</th></tr></thead><tbody>
+      ${result.orders.map((order,index)=>`<tr data-finance-order="${index}">
+        <th scope="row">${escape(order.order_no)}</th>
+        <td><details><summary>${escape(order.products.map(product=>product.product_name).filter(Boolean).join('、')||'查看产品明细')}</summary></details></td>
+        <td><form class="finance-cost">
+          ${costLabel('product_cost','产品成本',order.costs.product_cost)}
+          ${costLabel('blower_cost','气泵／风机',order.costs.blower_cost)}
+          <button type="submit" class="primary">保存</button><p role="status"></p>
+        </form></td></tr>`).join('')}</tbody></table>`:'<p>没有符合条件的订单。</p>';
+      list.querySelectorAll('[data-finance-order]').forEach(row=>{
+        const order=result.orders[Number(row.dataset.financeOrder)];
+        const details=row.querySelector('details'), form=row.querySelector('form'), button=form.querySelector('button'), message=form.querySelector('p');
+        details.ontoggle=()=>{
+          if(!details.open||details.querySelector('.order-product-list'))return;
+          details.insertAdjacentHTML('beforeend',productRowsHtml(order));
+          void loadProductImages(details,order);
+        };
+        form.onsubmit=async event=>{
+          event.preventDefault();
+          if(button.disabled)return;
+          button.disabled=true;
+          message.textContent='';
+          const fields=Object.fromEntries(new FormData(form));
+          try{
+            const saved=await request('save',{id:order.id,...fields});
+            for(const name of ['product_cost','blower_cost']){
+              if(form.elements[name].value===fields[name])form.elements[name].value=saved[name]??'';
+            }
+            message.className='';
+            message.textContent='已保存';
+          }catch(error){
+            message.className='error';
+            message.textContent=error.message||'保存失败';
+          }finally{button.disabled=false}
+        };
+      });
+      const last=Math.max(1,Math.ceil(result.total/30));
+      pagination.innerHTML=last===1?'':`<button type="button" data-finance-prev ${result.page===1?'disabled':''}>上一页</button><span>${result.page} / ${last}</span><button type="button" data-finance-next ${result.page===last?'disabled':''}>下一页</button>`;
+      if(last>1){
+        pagination.querySelector('[data-finance-prev]').onclick=()=>void load(result.page-1);
+        pagination.querySelector('[data-finance-next]').onclick=()=>void load(result.page+1);
+      }
+    }catch(error){if(page.isConnected&&current===revision)status.textContent=error.message||'订单读取失败'}
+  }
+
+  search.onsubmit=event=>{event.preventDefault();query=search.elements.query.value.trim();void load(1)};
+  void load(1);
+}

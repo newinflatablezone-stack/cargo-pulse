@@ -45,6 +45,16 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
   store.put('orders', {id:'factory-handoff',order_no:'HANDOFF-1',order_date:'2025-01-01',current_step:'business_placed',factory_name:'Factory A'});
   store.put('order_events', {id:'factory-start',order_id:'factory-handoff',step_key:'business_placed'});
   store.put('orders', {id:'shopify-pending-delete',order_no:'#TEST-DELETE',shopify_order_id:'gid://shopify/Order/12345',current_step:'sales_supplement'});
+  store.put('orders', {id:'finance-order',order_no:'FIN-1',current_step:'production',customer_info:'private@example.com',
+    factory_name:'Hidden factory',tracking_no:'SECRET-TRACKING',business_name:'Sherry',products:[
+      {product_name:'滑梯',size:'4m',quantity:2,requirements:'蓝色',blower:'包风机',factory_name:'Hidden factory',
+        image_paths:['finance-order/product-image-selected.png']}
+    ]});
+  for(const name of ['product-image-selected.png','product-image-orphan.png','delivery-proof-test.png']){
+    store.put('order_images',{order_id:'finance-order',object_path:'finance-order/'+name});
+  }
+  store.put('orders',{id:'finance-draft',order_no:'FIN-DRAFT',current_step:'salesperson_draft'});
+  store.put('orders',{id:'finance-deleted',order_no:'FIN-DELETED',deleted_at:'2026-01-01'});
   store.db.close();
   const child = spawn(process.execPath, [resolve('server/tencent-data-server.mjs')], {
     env: {
@@ -118,6 +128,52 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
     const supervisorSession = await supervisorLogin.json();
     const ai = '/rest/v1/ai';
     const supervisorHeaders = { Authorization: `Bearer ${supervisorSession.access_token}` };
+    const post = (name, headers, body) => fetch(baseUrl+'/rest/v1/rpc/'+name,{
+      method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(body)
+    });
+    const financeCredentials={email:'finance-test@example.com',password:'test-finance-password'};
+    assert.equal((await post('create_finance_account',authenticatedHeaders,financeCredentials)).status,403);
+    const financeCreated=await post('create_finance_account',supervisorHeaders,financeCredentials);
+    assert.equal(financeCreated.status,200);
+    assert.equal((await financeCreated.json()).role,'finance');
+    assert.equal((await post('create_finance_account',supervisorHeaders,financeCredentials)).status,409);
+    const financeLogin=await fetch(baseUrl+'/auth/v1/token?grant_type=password',{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(financeCredentials)
+    });
+    assert.equal(financeLogin.status,200);
+    const financeSession=await financeLogin.json();
+    assert.equal(financeSession.user.role,'finance');
+    const financeHeaders={Authorization:'Bearer '+financeSession.access_token};
+    assert.equal((await post('finance_orders',supervisorHeaders,{action:'list'})).status,403);
+    const financeHome=await (await post('home_core',financeHeaders,{})).json();
+    assert.deepEqual(financeHome,{profile:{id:financeSession.user.id,role:'finance'},orders:[],profiles:[],partners:[]});
+    for(const name of ['weekly_report','customer_directory','home_relations','home_bootstrap','list_visible_orders','user_notifications','order_issues','transition_order_stage']){
+      assert.equal((await post(name,financeHeaders,{})).status,403,name);
+    }
+    for(const path of ['/rest/v1/orders','/rest/v1/order_images','/rest/v1/internal_resource_tables','/rest/v1/profiles']){
+      assert.equal((await fetch(baseUrl+path,{headers:financeHeaders})).status,403,path);
+    }
+    const financeList=async query=>(await post('finance_orders',financeHeaders,{action:'list',query})).json();
+    const expectedProduct={product_name:'滑梯',size:'4m',quantity:2,requirements:'蓝色',blower:'包风机',
+      image_urls:[],image_paths:['finance-order/product-image-selected.png']};
+    assert.deepEqual((await financeList('FIN-')).orders,[{id:'finance-order',order_no:'FIN-1',products:[expectedProduct],costs:{product_cost:null,blower_cost:null}}]);
+    assert.equal((await financeList('TRACK-')).orders.length,2);
+    const financeSave=(product_cost,blower_cost)=>post('finance_orders',financeHeaders,{
+      action:'save',id:'finance-order',product_cost,blower_cost
+    });
+    assert.equal((await financeSave('-1','10')).status,400);
+    assert.deepEqual(await (await financeSave('325.50','0')).json(),{product_cost:'325.5',blower_cost:'0'});
+    assert.deepEqual(await (await financeSave('320','18.25')).json(),{product_cost:'320',blower_cost:'18.25'});
+    assert.deepEqual((await financeList('滑梯')).orders[0].costs,{product_cost:'320',blower_cost:'18.25'});
+    const original=await (await fetch(baseUrl+'/rest/v1/orders?id=eq.finance-order',{headers:supervisorHeaders})).json();
+    assert.equal(original[0].customer_info,'private@example.com');
+    assert.equal(original[0].product_cost,undefined);
+    const sign=path=>fetch(baseUrl+'/storage/v1/object/sign/order-images/finance-order/'+path,{
+      method:'POST',headers:{...financeHeaders,'Content-Type':'application/json'},body:'{}'
+    });
+    assert.equal((await sign('product-image-selected.png')).status,200);
+    assert.equal((await sign('product-image-orphan.png')).status,404);
+    assert.equal((await sign('delivery-proof-test.png')).status,404);
     const request = (path, options) => fetch(baseUrl + path, options);
     const removePending = (action, token) => request('/rest/v1/rpc/'+action,{
       method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},

@@ -455,6 +455,11 @@ export class TencentDataStore {
         primary key(email, customer_id)
       );
       create index if not exists customer_email_owner on customer_directory_emails(customer_id);
+      create table if not exists finance_order_costs (
+        order_id text primary key,
+        product_cost text,
+        blower_cost text
+      );
     `);
   }
 
@@ -541,7 +546,32 @@ export class TencentDataStore {
     const insert = this.db.prepare('insert into sessions(token_hash,user_id,kind,expires_at) values(?,?,?,?)');
     insert.run(tokenHash(access), user.id, 'access', epoch + 3600);
     insert.run(tokenHash(refresh), user.id, 'refresh', epoch + 2592000);
-    return { access_token: access, refresh_token: refresh, token_type: 'bearer', expires_in: 3600, expires_at: epoch + 3600, user: { id: user.id, email: user.email } };
+    return { access_token: access, refresh_token: refresh, token_type: 'bearer', expires_in: 3600, expires_at: epoch + 3600, user: { id: user.id, email: user.email, role: this.profile(user.id)?.role } };
+  }
+
+  isFinance(userId) {
+    const profile = userId && this.profile(userId);
+    return profile?.role === 'finance' && !profile.disabled_at;
+  }
+
+  createFinanceAccount(userId, input) {
+    if (!this.isSupervisor(userId) || !this.isUserActive(userId)) throw Object.assign(Error('仅主管可以创建财务账号'), {status:403});
+    const email = typeof input?.email==='string' ? input.email.trim().toLowerCase() : '';
+    const password = input?.password;
+    if (email.length>254 || !CUSTOMER_EMAIL.test(email) || typeof password!=='string' || password.length<6 || password.length>4096) {
+      throw Object.assign(Error('请输入有效邮箱和至少 6 位的密码'), {status:400});
+    }
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      if (this.accountByEmail(email)) throw Object.assign(Error('该邮箱已有账号'), {status:409});
+      const account = this.upsertAccount({email,password,role:'finance'});
+      this.db.exec('COMMIT');
+      return {id:account.id,email:account.email,role:account.role};
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      this.tableCache.delete('profiles');
+      throw error;
+    }
   }
 
   issueAiReadKey(userId) {
@@ -714,7 +744,7 @@ export class TencentDataStore {
 
   visibleRows(table, userId) {
     const actor = userId && this.profile(userId);
-    if (!actor || actor.disabled_at) return [];
+    if (!actor || actor.disabled_at || actor.role==='finance') return [];
     if (table === 'orders') return this.all(table).filter(order => this.canReadOrder(userId, order));
     if (table === 'profiles') return this.all(table).filter(row => this.isSupervisor(userId) || row.id === userId);
     if (table === 'app_settings') return this.all(table).filter(row => this.isSupervisor(userId) || !String(row.key || '').endsWith('_invite'));
@@ -741,6 +771,11 @@ export class TencentDataStore {
   }
 
   canReadObject(userId, objectPath) {
+    if (this.isFinance(userId)) {
+      const id=String(objectPath||'').split('/')[0];
+      const order=this.all('orders').find(row=>row.id===id && this.financeOrderVisible(row));
+      return Boolean(order && this.financeProductImages(order).includes(objectPath));
+    }
     if (draftImageOwner(objectPath)) {
       const actor = this.profile(userId);
       if (!actor || actor.disabled_at) return false;
@@ -776,6 +811,65 @@ export class TencentDataStore {
       typeof row.object_path === 'string' && row.object_path.startsWith(orderId + '/product-image-') &&
       !row.object_path.slice(orderId.length + 1).includes('/') && (!selected || selected.has(row.object_path)))
       .map(row => row.object_path);
+  }
+
+  financeOrderVisible(order) {
+    return Boolean(order.order_no && !order.deleted_at && order.current_step!==SALESPERSON_DRAFT);
+  }
+
+  financeProductImages(order) {
+    const products=Array.isArray(order.products)?order.products:[];
+    const assigned=new Set(products.flatMap(product=>Array.isArray(product?.image_paths)?product.image_paths:[]));
+    const prefix=order.id+'/product-image-';
+    return this.all('order_images').filter(row=>row.order_id===order.id &&
+      typeof row.object_path==='string' && row.object_path.startsWith(prefix) &&
+      !row.object_path.slice(prefix.length).includes('/') &&
+      (products.length?assigned.has(row.object_path):!draftImageOwner(row.object_path))
+    ).map(row=>row.object_path);
+  }
+
+  financeOrders(userId, input = {}) {
+    const fail = (message, status=400) => { throw Object.assign(Error(message),{status}); };
+    if (!this.isFinance(userId)) fail('仅财务账号可以访问',403);
+    const orders=this.all('orders').filter(order=>this.financeOrderVisible(order));
+    const fields=product=>({
+      product_name:typeof product.product_name==='string'?product.product_name:'',
+      size:typeof product.size==='string'?product.size:'',
+      quantity:['number','string'].includes(typeof product.quantity)?product.quantity:null,
+      requirements:typeof product.requirements==='string'?product.requirements:'',
+      blower:typeof product.blower==='string'?product.blower:'',
+      image_urls:httpsUrls(product.image_urls)||[]
+    });
+    if (input.action==='list') {
+      const query=typeof input.query==='string'?input.query.trim().toLowerCase().slice(0,120):'';
+      const matches=orders.filter(order=>!query||[order.order_no,order.product_name,...(Array.isArray(order.products)?order.products.map(product=>product?.product_name):[])]
+        .some(value=>String(value||'').toLowerCase().includes(query)));
+      matches.sort((a,b)=>String(b.order_date||'').localeCompare(String(a.order_date||''))||
+        String(b.created_at||'').localeCompare(String(a.created_at||''))||a.id.localeCompare(b.id));
+      const total=matches.length, size=30;
+      const page=Math.max(1,Math.min(Math.ceil(total/size),Number.isSafeInteger(input.page)?input.page:1));
+      const readCosts=this.db.prepare('SELECT product_cost,blower_cost FROM finance_order_costs WHERE order_id=?');
+      return {total,page,orders:matches.slice((page-1)*size,page*size).map(order=>{
+        const paths=this.financeProductImages(order);
+        const products=Array.isArray(order.products)&&order.products.length?order.products.filter(Boolean):[{...order,image_urls:order.shopify_image_urls,image_paths:paths}];
+        return {
+          id:order.id,order_no:order.order_no,
+          products:products.map(product=>({...fields(product),image_paths:paths.filter(path=>Array.isArray(product.image_paths)&&product.image_paths.includes(path))})),
+          costs:readCosts.get(order.id)||{product_cost:null,blower_cost:null}
+        };
+      })};
+    }
+    if (input.action==='save') {
+      if (!orders.some(order=>order.id===input.id)) fail('订单不存在或已删除',404);
+      if (!Object.hasOwn(input,'product_cost')||!Object.hasOwn(input,'blower_cost')) fail('请提交两项成本');
+      const product_cost=parseWeeklyStoredNumber(input.product_cost,false,'产品成本');
+      const blower_cost=parseWeeklyStoredNumber(input.blower_cost,false,'气泵／风机成本');
+      this.db.prepare(`INSERT INTO finance_order_costs(order_id,product_cost,blower_cost) VALUES (?,?,?)
+        ON CONFLICT(order_id) DO UPDATE SET product_cost=excluded.product_cost,blower_cost=excluded.blower_cost`)
+        .run(input.id,product_cost,blower_cost);
+      return {product_cost,blower_cost};
+    }
+    fail('不支持的财务操作');
   }
 
   issueCanCreate(userId, order) {
@@ -2104,6 +2198,7 @@ export class TencentDataStore {
   }
 
   homeCoreSnapshot(userId) {
+    if (this.isFinance(userId)) return {profile:{id:userId,role:'finance'},orders:[],profiles:[],partners:[]};
     const supervisor = this.isSupervisor(userId);
     return {
       profile: this.profile(userId) || null,

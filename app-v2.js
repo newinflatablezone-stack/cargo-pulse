@@ -629,18 +629,17 @@ function mountShippingEquipment(fields,rows,models,onRemove){
  const editable=rows.filter(row=>!row.excluded);
  if(!editable.length){fields.textContent='订单注明无需气泵／风机。';return ()=>[]}
  fields.innerHTML=editable.map(row=>`<section class="order-equipment-line" data-equipment-line>
-  <strong>${esc(row.product_name||'产品')}${row.type?' · '+esc(row.type):''}</strong>
+  <strong>${esc(row.product_name||'产品')}</strong>
   ${row.type?'':`<label class="shipping-no-equipment"><input type="checkbox" data-no-equipment ${row.none?'checked':''}> 此产品无需气泵／风机</label>`}
-  <div data-equipment-specs>${(row.specs.length?row.specs:[{}]).map(spec=>equipmentSpecFields(models.filter(model=>!row.type||row.type===model.type),spec)).join('')}</div>
+  <div data-equipment-specs>${(row.specs.length?row.specs:[{}]).map(spec=>equipmentSpecFields(models,spec)).join('')}</div>
   <button type="button" class="secondary" data-add-spec>添加一组</button>
  </section>`).join('');
  const controls=[...fields.querySelectorAll('[data-equipment-line]')].map((line,index)=>{
   const row=editable[index];
-  const choices=models.filter(model=>!row.type||row.type===model.type);
   const specs=line.querySelector('[data-equipment-specs]'), add=line.querySelector('[data-add-spec]'), none=line.querySelector('[data-no-equipment]');
   add.onclick=()=>{
    if(specs.childElementCount>=100)return;
-   specs.insertAdjacentHTML('beforeend',equipmentSpecFields(choices));
+   specs.insertAdjacentHTML('beforeend',equipmentSpecFields(models));
    specs.lastElementChild.querySelector('input').focus();
   };
   specs.onclick=event=>{

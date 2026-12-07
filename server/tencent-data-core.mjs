@@ -192,10 +192,7 @@ const EQUIPMENT_BY_ID = new Map(EQUIPMENT_MODELS.map(model=>[model.id,model]));
 const EQUIPMENT_OPTIONS = EQUIPMENT_MODELS.map(({id,type,label})=>({id,type,label}));
 
 function equipmentModelForSpec(type, spec) {
-  if (spec.model) {
-    const model = EQUIPMENT_BY_ID.get(spec.model);
-    return model && (!type || type===model.type) ? model : null;
-  }
+  if (spec.model) return EQUIPMENT_BY_ID.get(spec.model) || null;
   if (!type) return null;
   const matches = EQUIPMENT_MODELS.filter(model=>model.type===type && model.watts===String(spec.watts));
   return matches.length===1 ? matches[0] : null;
@@ -211,9 +208,10 @@ function orderEquipmentRows(order, products) {
     const saved = order.order_equipment?.[key] || order.order_equipment?.[fallback];
     const type = excluded ? '' : (original.startsWith('包') ? original.slice(1) : saved?.type || '');
     let specs = [];
-    if (!excluded && saved?.type === type) {
-      if (Array.isArray(saved.specs)) specs = saved.specs;
-      else if (saved.watts) {
+    if (!excluded && saved) {
+      if (Array.isArray(saved.specs)) {
+        specs = saved.type===type ? saved.specs : saved.specs.filter(spec=>EQUIPMENT_BY_ID.has(spec.model));
+      } else if (saved.type===type && saved.watts) {
         const quantity = Number(product.quantity);
         specs = [{ quantity:Number.isSafeInteger(quantity) && quantity > 0 ? quantity : null, watts:saved.watts }];
       }
@@ -491,7 +489,7 @@ function readEquipmentUpdate(order,input,required) {
       if(!required&&quantity===null&&!spec.model)continue;
       if(quantity===null||Number(quantity)<=0||Number(quantity)>1000000) fail('配件数量须填有效的正整数');
       const model=EQUIPMENT_BY_ID.get(spec.model);
-      if(!model || (row.type && model.type!==row.type)) fail('请为每组气泵／风机选择正确的型号');
+      if(!model) fail('请为每组气泵／风机选择正确的型号');
       specs.push({quantity:Number(quantity),watts:model.watts,model:model.id});
     }
     if(required&&!specs.length) fail((row.product_name||'该产品')+'：请选择气泵／风机型号并填写数量');

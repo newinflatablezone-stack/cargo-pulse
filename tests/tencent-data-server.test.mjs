@@ -153,7 +153,7 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
     const group={quantity:2,model:'pump-800',watts:'1',price:'1'};
     const shippingItems=specs=>({freight_cost:'0',equipment:{version:shippingForm.version,items:[{key:shippingForm.rows[0].key,specs}]}});
     assert.equal((await transitionShip('ship-required',start,shippingItems([group,{}]))).status,400);
-    const financials=shippingItems([group]);
+    const financials=shippingItems([group,{quantity:1,model:'blower-950'}]);
     assert.equal((await transitionShip('ship-required',start,financials)).status,200);
     assert.equal((await shipRow('ship-required')).freight_cost,'0');
     assert.equal((await transitionShip('ship-before','2026-12-06T15:59:59.000Z')).status,200);
@@ -224,9 +224,9 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
     const shippedFinance=(await financeList('SHIP-NEW')).orders[0];
     assert.equal(shippedFinance.freight_cost,'0');
     assert.deepEqual(shippedFinance.products[0].equipment.map(({type,quantity,watts})=>({type,quantity,watts})),
-      [{type:'气泵',quantity:2,watts:'800'}]);
+      [{type:'气泵',quantity:2,watts:'800'},{type:'风机',quantity:1,watts:'950'}]);
     const shippedSave=await post('finance_orders',financeHeaders,{action:'save',id:shippedFinance.id,product_cost:'250.50'});
-    assert.deepEqual(await shippedSave.json(),{product_cost:'250.5',blower_cost:'900',total_cost:'1150.5'});
+    assert.deepEqual(await shippedSave.json(),{product_cost:'250.5',blower_cost:'1920',total_cost:'2170.5'});
     const expectedProduct={product_name:'滑梯',size:'4m\n5m',quantity:2,requirements:'蓝色',blower:'包风机',factory_name:'工厂一',
       supplier:'工厂一',blower_count:2,blower_count_incomplete:false,equipment_excluded:false,
       equipment:[{product_name:'滑梯',type:'风机',quantity:null,watts:null}],

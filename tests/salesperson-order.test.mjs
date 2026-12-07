@@ -173,7 +173,7 @@ test('merchandiser equipment models reach finance by product and are priced by q
     {key:'id:c',specs:[{quantity:'3',model:'pump-500'},{quantity:'1',model:'pump-800'}]},
     {key:'id:d',specs:[{quantity:'1',model:'blower-950'},{quantity:'2',model:'pump-1200'}]}
   ];
-  assert.throws(() => request(follower,'save_equipment',{version,items:[items[0],{...items[1],specs:[{quantity:'4',model:'blower-750'}]},items[2]]}),{status:400});
+  assert.throws(() => request(follower,'save_equipment',{version,items:[items[0],{...items[1],specs:[{quantity:'4',model:'pump-999'}]},items[2]]}),{status:400});
   assert.throws(() => request(follower,'save_equipment',{version,items:[items[0],{...items[1],specs:[{quantity:'4',model:''}]},items[2]]}),{status:400});
   assert.throws(() => request(follower,'save_equipment',{version,items:[{...items[0],specs:[{quantity:'',model:'blower-750'}]},items[1],items[2]]}),{status:400});
   const firstSave=request(follower,'save_equipment',{version,items});

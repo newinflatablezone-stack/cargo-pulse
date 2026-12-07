@@ -583,43 +583,50 @@ function orderFinancialRequest(id,action,fields={}){
 }
 
 const ORDER_LIST_AMOUNT_START='2026-12-01';
+const ORDER_LIST_AMOUNT_LABELS={order_total_usd:'订单总金额（美元）',freight_cost:'运费（人民币）'};
 
-function filledOrderListAmount(amount){
- return `<span>订单总金额（美元）</span> <strong>${esc(amount)}</strong>`;
+function filledOrderListAmount(field,amount){
+ return `<span>${ORDER_LIST_AMOUNT_LABELS[field]}</span> <strong>${esc(amount)}</strong>`;
 }
 
 function orderListAmountRow(order){
- if(profile?.role!=='business'||order.deleted_at)return '';
- if(!isOrderSalesperson(order)&&!(order.current_step==='sales_supplement'&&order.shopify_order_id))return '';
+ if(order.deleted_at||isSupervisor())return '';
+ const freight=profile?.role==='follower';
+ const salesperson=profile?.role==='business'&&(isOrderSalesperson(order)||
+  (order.current_step==='sales_supplement'&&order.shopify_order_id));
+ if(!freight&&!salesperson)return '';
  const created=new Date(order.created_at);
  const date=order.order_date?.slice(0,10)||(Number.isFinite(+created)?singaporeToday(created):'');
  if(date<ORDER_LIST_AMOUNT_START)return '';
- const amount=order.order_total_usd;
- return `<div class="order-list-amount">${amount!=null&&amount!==''?filledOrderListAmount(amount):
-  `<form data-fill-order-total>${salesOrderAmountField(order)}<button class="secondary" type="submit">保存</button></form>`}<p role="status"></p></div>`;
+ const field=freight?'freight_cost':'order_total_usd';
+ const amount=order[field];
+ return `<div class="order-list-amount">${amount!=null&&amount!==''?filledOrderListAmount(field,amount):
+  `<form data-fill-order-amount="${field}">${freight?orderMoneyInput(field,ORDER_LIST_AMOUNT_LABELS[field],null):salesOrderAmountField(order)}<button class="secondary" type="submit">保存</button></form>`}<p role="status"></p></div>`;
 }
 
 function bindOrderListAmounts(){
- document.querySelectorAll('[data-fill-order-total]').forEach(form=>{
+ document.querySelectorAll('[data-fill-order-amount]').forEach(form=>{
   form.onclick=event=>event.stopPropagation();
   form.onsubmit=async event=>{
    event.preventDefault();
    const id=form.closest('[data-order]').dataset.order;
    const row=form.parentElement;
-   const input=form.elements.order_total_usd,button=form.querySelector('button');
+   const field=form.dataset.fillOrderAmount;
+   const input=form.elements[field],button=form.querySelector('button');
+   if(button.disabled)return;
    const status=row.querySelector('[role=status]');
    const activeUser=session?.user?.id;
    input.readOnly=button.disabled=true;
    status.textContent='';
    try{
-    const result=await orderFinancialRequest(id,'fill_total',{order_total_usd:input.value});
+    const result=await orderFinancialRequest(id,field==='freight_cost'?'fill_freight':'fill_total',{[field]:input.value});
     if(session?.user?.id!==activeUser)return;
     const order=orders.find(item=>String(item.id)===id);
-    if(order)order.order_total_usd=result.order_total_usd;
-    const renderedForm=form.isConnected?form:document.querySelector(`[data-order="${CSS.escape(id)}"] [data-fill-order-total]`);
+    if(order)order[field]=result[field];
+    const renderedForm=form.isConnected?form:document.querySelector(`[data-order="${CSS.escape(id)}"] [data-fill-order-amount="${field}"]`);
     if(!renderedForm)return;
     renderedForm.parentElement.querySelector('[role=status]').textContent=result.already_saved?'已显示最新金额':'已保存';
-    renderedForm.insertAdjacentHTML('beforebegin',filledOrderListAmount(result.order_total_usd));
+    renderedForm.insertAdjacentHTML('beforebegin',filledOrderListAmount(field,result[field]));
     renderedForm.remove();
    }catch(error){status.textContent=error.message||'保存失败，请重试。'}
    finally{input.readOnly=button.disabled=false}
@@ -669,7 +676,9 @@ async function mountOrderFinancials(dialog,order){
   try{
    const result=await orderFinancialRequest(order.id,freight?'save_freight':'save_total',{[field]:input.value});
    input.value=result[field];
-   if(!freight)order[field]=result[field];
+   order[field]=result[field];
+   const listRow=document.querySelector(`[data-order="${CSS.escape(String(order.id))}"] .order-list-amount`);
+   if(listRow)listRow.innerHTML=filledOrderListAmount(field,result[field]);
    status.textContent='已保存';
   }catch(error){status.textContent=error.message||'保存失败，请重试。'}
   finally{input.readOnly=button.disabled=false}

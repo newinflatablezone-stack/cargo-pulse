@@ -348,6 +348,12 @@ function parseWeeklyStoredNumber(value, integer, label) {
 const ORDER_MONEY_FIELDS = ['order_total_usd', 'freight_cost', 'shopify_order_total', 'shopify_order_currency', 'shopify_order_partially_refunded'];
 const ORDER_LIST_AMOUNT_START = '2026-12-01';
 
+function orderIsInAmountList(order) {
+  const created = new Date(order.created_at);
+  const date = order.order_date?.slice(0, 10) || (Number.isFinite(+created) ? beijingOrderDate(created) : '');
+  return !order.deleted_at && date >= ORDER_LIST_AMOUNT_START;
+}
+
 function requiredOrderAmount(value, label) {
   const amount = parseWeeklyStoredNumber(value, false, label);
   if (amount === null) throw Object.assign(Error(`请填写${label}`), { status: 400 });
@@ -858,10 +864,13 @@ export class TencentDataStore {
 
   visibleOrderMoney(order, userId) {
     const visible = { ...order };
-    delete visible.freight_cost;
     if (!this.ownsOrder(userId, order) &&
         !(this.profile(userId)?.role === 'business' && order.current_step === SALES_SUPPLEMENT)) {
       for (const field of ORDER_MONEY_FIELDS) delete visible[field];
+    }
+    delete visible.freight_cost;
+    if (present(order.freight_cost) && orderIsInAmountList(order) && this.isFollower(userId) && !this.isSupervisor(userId)) {
+      visible.freight_cost = order.freight_cost;
     }
     return visible;
   }
@@ -1012,7 +1021,11 @@ export class TencentDataStore {
     }
     if (this.isFollower(userId) && !this.isSupervisor(userId)) {
       if (input.action === 'freight') return { freight_cost: order.freight_cost ?? null };
-      if (input.action === 'save_freight') {
+      if (input.action === 'save_freight' || input.action === 'fill_freight') {
+        if (input.action === 'fill_freight') {
+          if (!orderIsInAmountList(order)) fail('这笔订单不在列表补录范围内', 400);
+          if (present(order.freight_cost)) return { freight_cost: order.freight_cost, already_saved: true };
+        }
         const freight_cost = requiredOrderAmount(input.freight_cost, '运费');
         this.put('orders', { ...order, freight_cost });
         return { freight_cost };
@@ -1026,9 +1039,7 @@ export class TencentDataStore {
     if (input.action === 'fill_total' && actor.role === 'business') {
       const unclaimed = order.current_step === SALES_SUPPLEMENT && Boolean(order.shopify_order_id);
       if (!unclaimed && !(this.salespersonCanRevise(order) && this.ownsOrder(userId, order))) fail('没有权限', 403);
-      const created = new Date(order.created_at);
-      const date = order.order_date?.slice(0, 10) || (Number.isFinite(+created) ? beijingOrderDate(created) : '');
-      if (date < ORDER_LIST_AMOUNT_START) fail('这笔订单不在列表补录范围内', 400);
+      if (!orderIsInAmountList(order)) fail('这笔订单不在列表补录范围内', 400);
       if (present(order.order_total_usd)) return { order_total_usd: order.order_total_usd, already_saved: true };
       const order_total_usd = requiredOrderAmount(input.order_total_usd, '订单总金额（美元）');
       this.put('orders', { ...order, order_total_usd });

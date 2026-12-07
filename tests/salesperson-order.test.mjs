@@ -76,6 +76,27 @@ test('salespeople can fill missing list totals from December 1, including unclai
   assert.equal(saved.order_total_usd,'70.5');
 });
 
+test('merchandisers can fill missing freight on the December 1 order list and edit it from details', t => {
+  const { store, business, follower, supervisor } = fixture(t);
+  const order = store.put('orders', { order_no:'FREIGHT-1', current_step:'production', business_id:business.id,
+    order_date:'2026-12-01', order_total_usd:'500' });
+  const older = store.put('orders', { order_no:'FREIGHT-2', current_step:'production', order_date:'2026-11-30', freight_cost:'25' });
+  const fill = (actor, row, freight_cost) => store.orderFinancials(actor.id, { id:row.id, action:'fill_freight', freight_cost });
+  const visible = (actor, row) => store.homeCoreSnapshot(actor.id).orders.find(item => item.id === row.id);
+  assert.equal(visible(follower, order).freight_cost,undefined);
+  assert.throws(() => fill(follower, older, '30'), { status:400 });
+  assert.throws(() => fill(business, order, '10'), { status:403 });
+  assert.throws(() => fill(supervisor, order, '10'), { status:403 });
+  assert.deepEqual(fill(follower, order, '0'), { freight_cost:'0' });
+  assert.deepEqual(fill(follower, order, '30'), { freight_cost:'0', already_saved:true });
+  store.orderFinancials(follower.id,{id:order.id, action:'save_freight', freight_cost:'12.50'});
+  assert.equal(visible(follower,order).freight_cost,'12.5');
+  assert.equal(visible(follower,order).order_total_usd,undefined);
+  assert.equal(visible(business,order).freight_cost,undefined);
+  assert.equal(visible(supervisor,order).freight_cost,undefined);
+  assert.equal(visible(follower,older).freight_cost,undefined);
+});
+
 test('saved manual drafts keep incomplete lines and images private until formal placement', t => {
   const {store,business,other,follower}=fixture(t);
   const request=(action, data={})=>store.salespersonOrder(business.id,{action,...data});

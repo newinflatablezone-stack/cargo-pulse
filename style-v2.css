@@ -1266,46 +1266,43 @@ header nav{margin-left:auto}
 .order-financial-row p{flex-basis:100%;margin:0}
 .order-financial-row p:empty{display:none}
 .order-financial-row dd{margin:0;font-weight:700}
-.order-list-amount{grid-column:1/-1;display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:4px;padding-top:8px;border-top:1px solid #e1e9e4;color:#304d43;font-size:13px}
-.order-list-amount form{display:flex;align-items:flex-start;flex-wrap:wrap;gap:8px;max-width:100%}
-.order-list-amount .order-money-field{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:0}
-.order-list-amount input{width:115px;max-width:100%;min-height:34px;padding:5px 8px}
-.order-list-amount button{min-height:34px;padding:5px 12px;font-size:13px;white-space:nowrap}
-.order-list-amount small,.order-list-amount p{flex-basis:100%;margin:0;font-size:11px}
-.order-list-amount p:empty{display:none}
-@media(max-width:650px){.orders .order-card .order-list-amount{grid-row:4;padding-top:6px;font-size:12px}}
-.orders .merchandiser-order .product-copy{max-width:29rem}
-.orders .merchandiser-order .order-list-freight{
-  justify-content:flex-end;justify-self:end;gap:4px 6px;max-width:100%;margin:0;padding:0;border:0;
+.orders .order-card-money-layout .product-copy{max-width:29rem}
+.order-list-amount{
+  grid-column:1/-1;display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;justify-self:end;
+  gap:4px 6px;max-width:100%;margin-left:auto;
   color:#526159;font-size:11px;line-height:1.3;text-align:right
 }
-.order-list-freight form{align-items:flex-end;gap:5px;flex-wrap:nowrap}
-.order-list-freight .order-money-field{gap:3px;color:inherit;font-size:11px;white-space:nowrap}
-.order-list-freight input{width:70px;min-height:28px;padding:3px 6px;font-size:12px}
-.order-list-freight button{min-height:28px;padding:3px 7px;font-size:11px}
-.order-list-freight strong{max-width:100%;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.order-list-amount form{display:flex;align-items:flex-end;gap:5px;max-width:100%}
+.order-list-amount .order-money-field{display:flex;align-items:center;flex-wrap:wrap;min-width:0;gap:3px;margin:0;color:inherit;font-size:11px}
+.order-list-amount input{width:70px;max-width:100%;min-height:28px;padding:3px 6px;font-size:12px}
+.order-list-amount button{min-height:28px;padding:3px 7px;font-size:11px;white-space:nowrap}
+.order-list-amount strong{max-width:100%;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.order-list-amount p{flex-basis:100%;margin:0;font-size:11px;overflow-wrap:anywhere}
+.order-list-amount p:empty{display:none}
+.order-list-amount form:has(>small){display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;max-width:min(100%,230px)}
+.order-list-amount form:has(>small) .order-money-field{grid-area:1/1}
+.order-list-amount form:has(>small) button{grid-area:1/2;justify-self:end}
+.order-list-amount form>small{grid-column:1/-1;grid-row:2;min-width:0;font-size:10px;line-height:1.25;text-align:left;overflow-wrap:anywhere}
 @media(min-width:801px){
-  .orders .merchandiser-order{
+  .orders .order-card-money-layout{
     grid-template-columns:minmax(55px,78px) minmax(0,1fr) minmax(250px,1.25fr) minmax(88px,136px);
     column-gap:11px
   }
-  .orders .merchandiser-order footer{grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+  .orders .order-card-money-layout footer{grid-template-columns:repeat(4,minmax(0,1fr)) auto;gap:8px}
 }
 @media(min-width:1050px){
-  .orders .merchandiser-order:has(.order-list-freight){
+  .orders .order-card-money-layout:has(.order-list-amount){
     grid-template-columns:minmax(55px,78px) minmax(0,1fr) minmax(280px,1.25fr) minmax(88px,136px) minmax(120px,145px)
   }
-  .orders .merchandiser-order .order-list-freight{grid-column:5;grid-row:1;align-self:center}
-  .order-list-freight .order-money-field{display:grid;justify-items:start;text-align:left}
-}
-@media(max-width:1049px){
-  .orders .merchandiser-order .order-list-freight{margin-left:auto}
+  .orders .order-card-money-layout .order-list-amount{grid-column:5;grid-row:1;align-self:center}
+  .order-list-amount .order-money-field{display:grid;justify-items:start;text-align:left}
 }
 @media(max-width:650px){
-  .orders .merchandiser-order .product-copy h3{white-space:nowrap!important;text-overflow:ellipsis;overflow:hidden}
-  .orders .merchandiser-order .product-copy>p{-webkit-line-clamp:1!important}
-  .order-list-freight input{min-height:32px;font-size:16px}
-  .order-list-freight button{min-height:32px}
+  .orders .order-card-money-layout .product-copy h3{white-space:nowrap!important;text-overflow:ellipsis;overflow:hidden}
+  .orders .order-card-money-layout .product-copy>p{-webkit-line-clamp:1!important}
+  .orders .order-card .order-list-amount{grid-row:4}
+  .order-list-amount input{min-height:32px;font-size:16px}
+  .order-list-amount button{min-height:32px}
 }
 form [data-draft-status]{margin:8px 0 0;color:#496158;font-size:.9rem}
 

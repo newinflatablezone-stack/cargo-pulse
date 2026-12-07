@@ -143,6 +143,7 @@ test('merchandiser equipment and blower wattage reach finance by product and res
     {key:'id:d',specs:[{quantity:'1',watts:'950'}]}
   ];
   assert.throws(() => request(follower,'save_equipment',{version,items:[items[0],{...items[1],specs:[{quantity:'4',watts:'0'}]},items[2]]}),{status:400});
+  assert.throws(() => request(follower,'save_equipment',{version,items:[items[0],{...items[1],specs:[{quantity:'4',watts:''}]},items[2]]}),{status:400});
   assert.throws(() => request(follower,'save_equipment',{version,items:[{...items[0],specs:[{quantity:'',watts:'750'}]},items[1],items[2]]}),{status:400});
   const firstSave=request(follower,'save_equipment',{version,items});
   assert.notEqual(firstSave.version,version);

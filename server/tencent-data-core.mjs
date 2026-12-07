@@ -1194,7 +1194,7 @@ export class TencentDataStore {
             const watts = parseWeeklyStoredNumber(spec.watts, true, '配件功率');
             if (quantity === null && watts === null) continue;
             if (quantity === null || Number(quantity) <= 0 || Number(quantity) > 1000000) fail('配件数量须填有效的正整数', 400);
-            if (watts !== null && (Number(watts) <= 0 || Number(watts) > 1000000)) {
+            if (watts === null || Number(watts) <= 0 || Number(watts) > 1000000) {
               fail('配件功率须填有效的正整数（W）', 400);
             }
             specs.push({ quantity:Number(quantity), watts });

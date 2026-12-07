@@ -1293,6 +1293,7 @@ header nav{margin-left:auto}
 }
 .order-list-equipment button{overflow:hidden;text-overflow:ellipsis;text-align:left}
 .order-list-equipment button:empty{background:#fff}
+.order-list-equipment sup,.order-equipment-spec sup{margin-left:3px;font-size:.8em;line-height:0}
 .order-equipment-form [data-equipment-fields]{display:grid;gap:10px}
 .order-equipment-line{display:grid;gap:8px;padding:10px 12px;border:1px solid #dbe7df;border-radius:8px}
 .order-equipment-line strong{overflow-wrap:anywhere}

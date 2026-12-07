@@ -598,8 +598,8 @@ function equipmentSummary(entries=[]){
 
 function equipmentSpecFields(spec={}){
  return `<div class="order-equipment-spec">
-   <label>数量<input name="quantity" type="number" min="1" max="1000000" step="1" value="${esc(spec.quantity??'')}"></label>
-   <label>功率（W）<input name="watts" type="number" min="1" max="1000000" step="1" value="${esc(spec.watts??'')}"></label>
+   <label>数量<sup aria-hidden="true">*</sup><input name="quantity" type="number" aria-required="true" min="1" max="1000000" step="1" value="${esc(spec.quantity??'')}"></label>
+   <label>功率（W）<sup aria-hidden="true">*</sup><input name="watts" type="number" aria-required="true" min="1" max="1000000" step="1" value="${esc(spec.watts??'')}"></label>
    <button type="button" class="secondary" data-remove-spec aria-label="删除这组">×</button>
  </div>`;
 }
@@ -652,8 +652,8 @@ async function openOrderEquipment(button,order){
    while(form.isConnected&&dialog.open&&session?.user?.id===activeUser){
     const items=readItems();
     const signature=JSON.stringify(items);
-    if(!form.checkValidity()||items.some(item=>item.specs.some(spec=>!spec.quantity))){
-     status.textContent='请填写有效的数量和功率。';
+    if(!form.checkValidity()||items.some(item=>item.specs.some(spec=>!spec.quantity||!spec.watts))){
+     status.textContent='每组数量和功率（W）均为必填。';
      return false;
     }
     if(signature===committed){
@@ -716,8 +716,8 @@ function orderListAmountRow(order){
  const summary=equipment?equipmentSummary(order.equipment_summary):'';
  return `<div class="order-list-amount${freight?' order-list-freight':''}">${amount!=null&&amount!==''?filledOrderListAmount(field,amount):
   `<form data-fill-order-amount="${field}">${freight?orderMoneyInput(field,ORDER_LIST_AMOUNT_LABELS[field],null):salesOrderAmountField(order,true,true)+'<button class="secondary" type="submit">保存</button>'}</form>`}<p role="status"></p>
-  ${equipment?`<div class="order-list-equipment"><span>气泵／风机</span>
-    <button class="secondary" type="button" data-order-equipment title="${esc(summary||'填写气泵／风机')}" aria-label="编辑气泵／风机">${esc(summary)}</button>
+  ${equipment?`<div class="order-list-equipment"><span>气泵／风机<sup aria-hidden="true">*</sup></span>
+    <button class="secondary" type="button" data-order-equipment title="${esc(summary||'填写气泵／风机')}" aria-label="编辑气泵／风机，必填">${esc(summary)}</button>
   </div>`:''}</div>`;
 }
 

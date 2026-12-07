@@ -16,21 +16,38 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
   root.innerHTML=`<header class="finance-header"><strong>财务订单</strong><button type="button" data-finance-exit>${escape(exitLabel)}</button></header>
   <main class="finance-page" data-finance-page>
     <form class="finance-search">
-      <input name="query" type="search" aria-label="搜索订单" placeholder="搜索订单号或产品名称" maxlength="120">
-      <button type="submit">搜索</button>
-      <label class="finance-supplier-filter">供应商<select name="supplier" disabled><option value="">全部供应商</option></select></label>
+      <div class="finance-filter-row">
+        <input name="query" type="search" aria-label="搜索订单" placeholder="搜索订单号或产品名称" maxlength="120">
+        <label class="finance-supplier-filter">供应商<select name="supplier" disabled><option value="">全部供应商</option></select></label>
+      </div>
+      <div class="finance-filter-row">
+        <label class="finance-supplier-filter">下单时间<select name="period"><option value="">全部月份</option><option value="custom">自定义时间</option></select></label>
+        <div class="finance-filter-row finance-date-range" hidden>
+          <label>开始日期<input name="date_from" type="date" disabled></label>
+          <label>结束日期<input name="date_to" type="date" disabled></label>
+        </div>
+        <button type="submit">查询</button>
+      </div>
     </form>
-    <div class="finance-list-info"><p class="finance-status" role="status"></p></div>
+    <div class="finance-list-info">
+      <div class="finance-cost-filters" role="group" aria-label="成本填写状态">
+        <button type="button" data-cost-status="filled" aria-pressed="false">已填成本</button>
+        <button type="button" data-cost-status="unfilled" aria-pressed="false">未填成本</button>
+      </div>
+      <p class="finance-status" role="status"></p>
+    </div>
     <div class="finance-table-scroll"></div>
     <nav class="finance-pages" aria-label="财务订单分页"></nav>
   </main>`;
   const page=root.querySelector('[data-finance-page]');
   const search=page.querySelector('.finance-search'), status=page.querySelector('.finance-status');
-  const supplierSelect=search.elements.supplier;
+  const {supplier:supplierSelect,period:periodSelect,date_from:fromInput,date_to:toInput}=search.elements;
+  const dateRange=search.querySelector('.finance-date-range');
+  const costButtons=page.querySelectorAll('[data-cost-status]');
   const list=page.querySelector('.finance-table-scroll'), pagination=page.querySelector('.finance-pages');
   const request=(action,fields)=>api('/rest/v1/rpc/finance_orders',{method:'POST',body:JSON.stringify({action,...fields})});
   const pendingOrderSaves=new Map();
-  let revision=0, query='', supplier='';
+  let revision=0, query='', supplier='', dateFilter={}, costStatus='';
   let imageObserver;
   root.querySelector('[data-finance-exit]').onclick=()=>{
     imageObserver?.disconnect();
@@ -45,7 +62,7 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
     const current=++revision;
     status.textContent='正在读取订单…';
     try {
-      const result=await request('list',{page:pageNumber,query,supplier});
+      const result=await request('list',{page:pageNumber,query,supplier,...dateFilter,cost_status:costStatus});
       if(!page.isConnected||current!==revision)return;
       const suppliers = new Set(result.supplier_options || []);
       if(supplier)suppliers.add(supplier);
@@ -53,6 +70,13 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
         [...suppliers].map(name=>`<option value="${escape(name)}">${escape(name)}</option>`).join('');
       supplierSelect.value=supplier;
       supplierSelect.disabled=false;
+      const selectedPeriod=periodSelect.value;
+      const months=new Set(result.month_options||[]);
+      if(selectedPeriod&&selectedPeriod!=='custom')months.add(selectedPeriod);
+      periodSelect.innerHTML='<option value="">全部月份</option>'+
+        [...months].sort().reverse().map(month=>`<option value="${escape(month)}">${escape(month.slice(0,4))} 年 ${Number(month.slice(5))} 月</option>`).join('')+
+        '<option value="custom">自定义时间</option>';
+      periodSelect.value=selectedPeriod;
       status.textContent=`共 ${result.total} 个订单`;
       imageObserver?.disconnect();
       imageObserver=typeof IntersectionObserver==='function'?new IntersectionObserver((entries,observer)=>{
@@ -87,9 +111,14 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
           <p role="status"></p>
         </form></td></tr>`;
       }).join('')}</tbody>`).join('')}</table>`:'<p>没有符合条件的订单。</p>';
-      list.querySelectorAll('[data-finance-order]').forEach(row=>{
-        const order=result.orders[Number(row.dataset.financeOrder)];
-        const line=order.product_cost_rows[Number(row.dataset.financeProduct)];
+      const rows=list.querySelectorAll('[data-finance-order]');
+      const orderForRow=row=>result.orders[Number(row.dataset.financeOrder)];
+      const costForRow=row=>orderForRow(row).product_cost_rows[Number(row.dataset.financeProduct)];
+      const hasUnsavedCosts=()=>[...rows].some(row=>
+        row.querySelector('[name=product_cost]').value!==String(costForRow(row).costs.product_cost??''));
+      rows.forEach(row=>{
+        const order=orderForRow(row);
+        const line=costForRow(row);
         const form=row.querySelector('form'), button=form.querySelector('button'), message=form.querySelector('p');
         const orderTotal=row.closest('tbody').querySelector('[data-finance-order-total]');
         const output=form.querySelector('[data-finance-line-total]');
@@ -116,6 +145,11 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
             if(orderTotal)orderTotal.value=total_cost??'待填齐';
             message.className='';
             message.textContent='已保存';
+            const filled=order.product_cost_rows.every(item=>item.costs.product_cost!=null && item.costs.product_cost!=='');
+            if (costStatus && filled!==(costStatus==='filled') && current===revision &&
+                pendingOrderSaves.size===1 && pendingOrderSaves.get(order.id)===pending && !hasUnsavedCosts()) {
+              void load(result.page);
+            }
           }catch(error){
             message.className='error';
             message.textContent=error.message||'保存失败';
@@ -137,9 +171,39 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
   function applyFilters(){
     query=search.elements.query.value.trim();
     supplier=supplierSelect.value;
+    dateFilter=periodSelect.value==='custom'
+      ? {date_from:fromInput.value,date_to:toInput.value}
+      : {month:periodSelect.value};
     void load(1);
   }
-  search.onsubmit=event=>{event.preventDefault();applyFilters()};
-  supplierSelect.onchange=applyFilters;
+  function validateDateRange(){
+    toInput.setCustomValidity(!dateRange.hidden && fromInput.value && toInput.value && fromInput.value>toInput.value
+      ? '结束日期必须等于或晚于开始日期' : '');
+  }
+  search.onsubmit=event=>{
+    event.preventDefault();
+    validateDateRange();
+    if(search.reportValidity())applyFilters();
+  };
+  fromInput.oninput=toInput.oninput=validateDateRange;
+  periodSelect.onchange=()=>{
+    dateRange.hidden=periodSelect.value!=='custom';
+    fromInput.disabled=toInput.disabled=dateRange.hidden;
+    fromInput.required=toInput.required=!dateRange.hidden;
+    validateDateRange();
+    if(dateRange.hidden)applyFilters();
+    else fromInput.focus();
+  };
+  supplierSelect.onchange=()=>{
+    supplier=supplierSelect.value;
+    void load(1);
+  };
+  for(const button of costButtons){
+    button.onclick=()=>{
+      costStatus=button.dataset.costStatus===costStatus?'':button.dataset.costStatus;
+      for(const option of costButtons)option.setAttribute('aria-pressed',String(option.dataset.costStatus===costStatus));
+      void load(1);
+    };
+  }
   void load(1);
 }

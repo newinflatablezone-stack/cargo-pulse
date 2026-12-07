@@ -60,7 +60,7 @@ test('factory numbers are backfilled from December 1, unique, and reserved after
 test('the order owner edits the USD total, merchandisers edit freight, and only the supervisor sees the complete rate', t => {
   const { store, business, other, follower, supervisor } = fixture(t);
   const finance = store.upsertAccount({ email: 'costs@example.com', role: 'finance' });
-  const { id } = store.put('orders', { order_no: 'FIN-1', current_step: 'production', business_id: business.id, status: 'active', blower:'不包风机' });
+  const { id } = store.put('orders', { order_no: 'FIN-1', order_date:'2026-11-15', current_step: 'production', business_id: business.id, status: 'active', blower:'不包风机' });
   const run = (who, action, values={}) => store.orderFinancials(who.id, { id, action, ...values });
   const saveCosts = product_cost => store.financeOrders(finance.id, { id, action: 'save', product_cost });
   assert.deepEqual(run(business, 'save_total', { order_total_usd: '100.00' }), { order_total_usd: '100' });
@@ -85,7 +85,7 @@ test('supervisor profit uses complete product costs without adding the old order
   const { store, supervisor }=fixture(t);
   const finance=store.upsertAccount({email:'per-product-costs@example.com',role:'finance'});
   const products=[{product_id:'a',product_name:'滑梯',blower:'包风机'},{product_id:'b',product_name:'城堡',blower:'包气泵'}];
-  const order=store.put('orders',{order_no:'COST-LINES',current_step:'production',order_total_usd:'100',freight_cost:'20',products});
+  const order=store.put('orders',{order_no:'COST-LINES',order_date:'2026-12-01',current_step:'production',order_total_usd:'100',freight_cost:'20',products});
   store.db.prepare('INSERT INTO finance_order_costs VALUES (?,?,?)').run(order.id,'75','5');
   const read=()=>store.financeOrders(finance.id,{action:'list'}).orders[0];
   const save=(product_key,product_cost,blower_cost)=>store.financeOrders(finance.id,{id:order.id,action:'save',product_key,product_cost,blower_cost});

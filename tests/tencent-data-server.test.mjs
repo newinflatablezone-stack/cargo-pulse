@@ -40,14 +40,14 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
   const impersonationTarget = store.upsertAccount({ email: 'target@example.com', password: 'target-password', role: 'business' });
   store.upsertAccount({ email: 'resource-follower@example.com', password: 'follower-password', role: 'follower' });
   store.put('internal_resource_tables', { resource_key: 'logistics', headers: ['产品'], rows: [['原始值']] });
-  store.put('orders', { id: 'tracking-order', order_no: 'TRACK-1', customer_info: 'Customer customer@example.com', current_step: 'ocean_transit' });
+  store.put('orders', { id: 'tracking-order', order_no: 'TRACK-1', order_date:'2026-11-15', customer_info: 'Customer customer@example.com', current_step: 'ocean_transit' });
   store.put('order_events', { id: 'tracking-event', order_id: 'tracking-order', step_key: 'ocean_transit', note: 'tracking:SHIP123' });
-  store.put('orders', { id: 'second-order', order_no: 'TRACK-2' });
+  store.put('orders', { id: 'second-order', order_no: 'TRACK-2', created_at:'2026-11-14T16:00:00Z' });
   store.put('orders', {id:'factory-handoff',order_no:'HANDOFF-1',order_date:'2025-01-01',current_step:'business_placed',factory_name:'Factory A'});
   store.put('order_events', {id:'factory-start',order_id:'factory-handoff',step_key:'business_placed'});
-  store.put('orders',{id:'ship-required',order_no:'SHIP-NEW',current_step:'production',blower:'包气泵'});
-  store.put('orders',{id:'ship-before',order_no:'SHIP-OLD',current_step:'production',blower:'包风机'});
-  store.put('orders',{id:'ship-split',order_no:'SHIP-SPLIT',current_step:'production',split_shipping:true,quantity:2});
+  store.put('orders',{id:'ship-required',order_no:'SHIP-NEW',order_date:'2026-12-01',current_step:'production',blower:'包气泵'});
+  store.put('orders',{id:'ship-before',order_no:'SHIP-OLD',order_date:'2026-12-01',current_step:'production',blower:'包风机'});
+  store.put('orders',{id:'ship-split',order_no:'SHIP-SPLIT',order_date:'2026-12-01',current_step:'production',split_shipping:true,quantity:2});
   store.db.prepare("INSERT INTO records(table_name,record_id,data) VALUES ('orders',?,?)").run('backfill-factory-number',JSON.stringify({
     id:'backfill-factory-number',order_no:'BACKFILL-1',order_date:'2026-12-01',current_step:'production',
     products:[{product_name:'测试城堡',quantity:2},{product_name:'测试帐篷',quantity:1}]
@@ -59,7 +59,7 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
         image_urls:['https://example.test/slide-front.png','https://example.test/slide-back.png'],
         image_paths:['finance-order/product-image-selected.png','finance-order/product-image-extra.png']}
     ]});
-  store.put('orders', {id:'finance-multi',order_no:'MULTI-1',current_step:'production',factory_name:'工厂一',products:[
+  store.put('orders', {id:'finance-multi',order_no:'MULTI-1',order_date:'2026-11-15',current_step:'production',factory_name:'工厂一',products:[
     {product_name:'滑道',quantity:2,blower:'风机',factory_name:'工厂一'},
     {product_name:'气垫',quantity:4,blower:'包气泵',factory_name:'工厂二'},
     {product_name:'球门',quantity:3,blower:'包风机',factory_name:'工厂二'},
@@ -67,8 +67,11 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
   ]});
   store.put('order_factories',{order_id:'finance-multi',factory_name:'工厂二'});
   store.put('order_factories',{order_id:'finance-multi',factory_name:'工厂一'});
-  store.put('orders', {id:'finance-legacy',order_no:'LEGACY-1',current_step:'production',
+  store.put('orders', {id:'finance-legacy',order_no:'LEGACY-1',order_date:'2026-11-30',current_step:'production',
     factory_name:'工厂一、工厂二',product_name:'水球',quantity:2,blower:'不包风机'});
+  store.put('orders', {id:'finance-before-cutoff',order_no:'OLD-FIN-1',order_date:'2026-11-14',created_at:'2026-11-15T10:00:00Z',factory_name:'旧供应商'});
+  store.put('orders', {id:'finance-before-cutoff-utc',order_no:'OLD-FIN-2',created_at:'2026-11-14T15:59:59Z'});
+  store.put('order_images',{order_id:'finance-before-cutoff',object_path:'finance-before-cutoff/product-image-old.png'});
   for(const name of ['product-image-selected.png','product-image-extra.png','product-image-orphan.png','delivery-proof-test.png']){
     store.put('order_images',{order_id:'finance-order',object_path:'finance-order/'+name});
   }
@@ -220,7 +223,14 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
     for(const path of ['/rest/v1/orders','/rest/v1/order_images','/rest/v1/internal_resource_tables','/rest/v1/profiles']){
       assert.equal((await fetch(baseUrl+path,{headers:financeHeaders})).status,403,path);
     }
-    const financeList=async (query,supplier)=>(await post('finance_orders',financeHeaders,{action:'list',query,supplier})).json();
+    const financeList=async (query,supplier,filters={})=>(await post('finance_orders',financeHeaders,{action:'list',query,supplier,...filters})).json();
+    assert.deepEqual((await financeList('OLD-FIN-')).orders,[]);
+    assert.deepEqual((await financeList('TRACK-')).orders.map(order=>order.order_date),['2026-11-15','2026-11-15']);
+    assert.equal((await post('finance_orders',financeHeaders,{action:'save',id:'finance-before-cutoff',product_cost:'20'})).status,404);
+    assert.equal((await fetch(baseUrl+'/storage/v1/object/sign/order-images/finance-before-cutoff/product-image-old.png',{
+      method:'POST',headers:financeHeaders,body:'{}'
+    })).status,404);
+    assert.equal((await post('finance_orders',financeHeaders,{action:'list',date_from:'2026-12-01',date_to:'2026-11-30'})).status,400);
     const shippedFinance=(await financeList('SHIP-NEW')).orders[0];
     assert.equal(shippedFinance.freight_cost,'0');
     assert.deepEqual(shippedFinance.products[0].equipment.map(({model_label,quantity,watts})=>[model_label,quantity,watts]),
@@ -240,7 +250,7 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
       equipment:[{product_name:'滑梯',type:'风机',quantity:null,watts:null}],products:[expectedProduct],
       costs:{product_cost:null,blower_cost:null},total_cost:null,uses_product_costs:false});
     const multi=(await financeList('MULTI-1')).orders[0];
-    assert.equal(multi.order_date,null);
+    assert.equal(multi.order_date,'2026-11-15');
     assert.deepEqual(multi.suppliers,['工厂二','工厂一']);
     assert.equal(multi.products[1].factory_name,'工厂二');
     assert.deepEqual(multi.products.map(product=>product.supplier),['工厂一','工厂二','工厂二',null]);
@@ -258,6 +268,14 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
       {key:first.key,costs:{product_cost:'11.75',blower_cost:null}},
       {key:second.key,costs:{product_cost:'70',blower_cost:null}}
     ]);
+    assert.equal((await financeList('MULTI-1','工厂二',{month:'2026-11',cost_status:'unfilled'})).total,1);
+    assert.equal((await financeList('MULTI-1','工厂二',{month:'2026-11',cost_status:'filled'})).total,0);
+    for(const line of multi.product_cost_rows.slice(2)) assert.equal((await saveLine(line.key,'0')).status,200);
+    const filled=await financeList('MULTI-1','工厂二',{date_from:'2026-11-01',date_to:'2026-11-15',cost_status:'filled'});
+    assert.equal(filled.total,1);
+    assert.deepEqual(filled.month_options,['2026-12','2026-11']);
+    assert.equal((await financeList('MULTI-1','工厂二',{month:'2026-12',cost_status:'filled'})).total,0);
+    assert.equal((await financeList('MULTI-1','工厂二',{date_from:'2026-11-16',date_to:'2026-11-30',cost_status:'filled'})).total,0);
     const legacy=(await financeList('LEGACY-1')).orders[0];
     assert.deepEqual(legacy.suppliers,['工厂一','工厂二']);
     assert.equal(legacy.blower_count,0);
@@ -265,7 +283,7 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
     const supplierFilter=await financeList('','工厂二');
     assert.equal(supplierFilter.total,2);
     assert.deepEqual(new Set(supplierFilter.orders.map(order=>order.order_no)),new Set(['MULTI-1','LEGACY-1']));
-    assert.deepEqual(new Set(supplierFilter.supplier_options),new Set(['Factory A','工厂一','工厂二']));
+    assert.deepEqual(new Set(supplierFilter.supplier_options),new Set(['工厂一','工厂二']));
     assert.deepEqual((await financeList('滑道','工厂二')).orders.map(order=>order.order_no),['MULTI-1']);
     assert.equal((await financeList('滑梯','工厂二')).total,0);
     assert.equal((await financeList('TRACK-')).orders.length,2);

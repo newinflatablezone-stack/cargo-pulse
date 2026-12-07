@@ -166,6 +166,8 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
     }
     const financeList=async (query,supplier)=>(await post('finance_orders',financeHeaders,{action:'list',query,supplier})).json();
     const expectedProduct={product_name:'滑梯',size:'4m\n5m',quantity:2,requirements:'蓝色',blower:'包风机',factory_name:'工厂一',
+      supplier:'工厂一',blower_count:2,blower_count_incomplete:false,equipment_excluded:false,
+      equipment:[{product_name:'滑梯',type:'风机',quantity:null,watts:null}],
       image_urls:['https://example.test/slide-front.png','https://example.test/slide-back.png'],
       image_paths:['finance-order/product-image-selected.png','finance-order/product-image-extra.png']};
     const [{product_cost_rows:singleCosts,...single}] = (await financeList('FIN-')).orders;
@@ -179,6 +181,8 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
     assert.equal(multi.order_date,null);
     assert.deepEqual(multi.suppliers,['工厂二','工厂一']);
     assert.equal(multi.products[1].factory_name,'工厂二');
+    assert.deepEqual(multi.products.map(product=>product.supplier),['工厂一','工厂二','工厂二',null]);
+    assert.deepEqual(multi.products.map(product=>product.equipment.map(item=>item.type)),[['风机'],['气泵'],['风机'],[]]);
     assert.equal(multi.blower_count,5);
     assert.equal(multi.blower_count_incomplete,true);
     const saveLine=(product_key,product_cost,blower_cost)=>post('finance_orders',financeHeaders,{

@@ -22,8 +22,9 @@
 .finance-order-facts div{display:grid;grid-template-columns:5.5em minmax(0,1fr);gap:6px}
 .finance-order-facts dt{color:#516960}
 .finance-order-facts dd{margin:0;overflow-wrap:anywhere}
-.finance-order-date{white-space:nowrap;font-variant-numeric:tabular-nums}
+.finance-order-date{display:grid;gap:2px;margin-top:7px;white-space:nowrap;color:#516960;font-size:.8rem;font-weight:400;font-variant-numeric:tabular-nums}
 .finance-equipment{display:grid;gap:4px}
+.finance-order-facts small{color:#516960}
 .finance-products .order-product-row{padding:10px}
 .finance-products h4{overflow-wrap:anywhere;color:#174438}
 .finance-products dl{display:grid;gap:5px;margin:7px 0;font-size:.85rem}

@@ -1089,7 +1089,7 @@ export class TencentDataStore {
       }
       for (const order of orders) {
         const assigned = suppliersByOrder.get(order.id);
-        if (!assigned.size && Array.isArray(order.products)) {
+        if (Array.isArray(order.products)) {
           for (const product of order.products) {
             if (typeof product?.factory_name === 'string' && product.factory_name.trim()) assigned.add(product.factory_name.trim());
           }
@@ -1114,13 +1114,27 @@ export class TencentDataStore {
         const physicalProducts = items.length ? items : [order];
         const equipment = orderEquipmentRows(order, physicalProducts);
         const costs = this.financeCostRows(order,physicalProducts);
+        const suppliers = [...suppliersByOrder.get(order.id)];
+        const hasProductAssignments = items.some(item => typeof item.factory_name==='string' && item.factory_name.trim());
+        const sharedSupplier = suppliers.length===1 && (!hasProductAssignments || products.length===1) ? suppliers[0] : null;
         return {
           id:order.id,order_no:order.order_no,
           order_date: /^\d{4}-\d{2}-\d{2}(?:$|T)/.test(order.order_date || '') ? order.order_date.slice(0, 10) : null,
-          suppliers:[...suppliersByOrder.get(order.id)],
+          suppliers,
           ...financeBlowerCount(products,equipment),
           equipment:equipmentForFinance(equipment),
-          products:products.map(product=>({...fields(product),image_paths:paths.filter(path=>Array.isArray(product.image_paths)&&product.image_paths.includes(path))})),
+          products:products.map((product,index)=>{
+            const item=equipment[index];
+            const content=fields(product);
+            return {
+              ...content,
+              supplier:items.length ? content.factory_name || sharedSupplier : sharedSupplier,
+              ...financeBlowerCount([product],[item]),
+              equipment:equipmentForFinance([item]),
+              equipment_excluded:item.excluded,
+              image_paths:paths.filter(path=>Array.isArray(product.image_paths)&&product.image_paths.includes(path))
+            };
+          }),
           costs:costs.lines.length===1?costs.lines[0].costs:costs.legacy,
           product_cost_rows:costs.lines,
           total_cost:costs.total_cost,

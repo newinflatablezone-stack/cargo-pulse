@@ -12,20 +12,17 @@ function totalCost(productCost, blowerCost) {
   return addDecimal(values);
 }
 
-function orderFacts(order) {
-  const count = Number.isSafeInteger(order.blower_count) && order.blower_count >= 0 ? order.blower_count : null;
-  const blowerText = count === null || (count === 0 && order.blower_count_incomplete)
-    ? '待确认' : `${count} 台${order.blower_count_incomplete?'（部分待确认）':''}`;
-  const equipment = (order.equipment || []).map(item => {
-    const product = order.products.length > 1 && item.product_name ? item.product_name+' · ' : '';
+function productFacts(product) {
+  const equipment = (product.equipment || []).map(item => {
     const details=[item.type||'气泵／风机',item.quantity&&`${item.quantity} 台`,item.watts&&`${item.watts} W`].filter(Boolean).join(' · ');
-    return `<span>${escape(product+details)}</span>`;
+    const missing=item.quantity==null||item.watts==null;
+    return `<span>${escape(details)}${missing?' <small>待跟单填写</small>':''}</span>`;
   }).join('');
+  const inferredBlowers=product.blower_count>0 && !(product.equipment||[]).some(item=>item.type==='风机'&&item.quantity!=null);
   return `<dl class="finance-order-facts">
-    <div><dt>下单日期</dt><dd class="finance-order-date">${escape(order.order_date || '—')}</dd></div>
-    <div><dt>供应商</dt><dd>${escape(order.suppliers?.join('、') || '未分配')}</dd></div>
-    <div><dt>风机数量</dt><dd title="优先使用跟单填写的数量">${blowerText}</dd></div>
-    ${equipment?`<div><dt>气泵／风机</dt><dd class="finance-equipment">${equipment}</dd></div>`:''}
+    <div><dt>供应商</dt><dd>${escape(product.supplier || '未分配')}</dd></div>
+    <div><dt>气泵／风机</dt><dd class="finance-equipment">${equipment||(product.equipment_excluded?'—':'待确认')}</dd></div>
+    ${inferredBlowers?`<div><dt>风机数量</dt><dd>${escape(product.blower_count)} 台 <small>按产品数量</small></dd></div>`:''}
   </dl>`;
 }
 
@@ -37,7 +34,7 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
       <button type="submit">搜索</button>
       <label class="finance-supplier-filter">供应商<select name="supplier" disabled><option value="">全部供应商</option></select></label>
     </form>
-    <div class="finance-list-info"><p class="finance-status" role="status"></p><small>风机数量优先使用跟单填写的数量，未填时按配风机的产品数量计算。</small></div>
+    <div class="finance-list-info"><p class="finance-status" role="status"></p></div>
     <div class="finance-table-scroll"></div>
     <nav class="finance-pages" aria-label="财务订单分页"></nav>
   </main>`;
@@ -81,7 +78,7 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
           if(product.isConnected&&row)void loadProductImages(product,result.orders[Number(row.dataset.financeOrder)]);
         }
       },{rootMargin:'180px 0px'}):null;
-      list.innerHTML=result.orders.length?`<table><thead><tr><th>订单号</th><th>下单信息</th><th>订单内容</th><th>产品成本</th></tr></thead>
+      list.innerHTML=result.orders.length?`<table><thead><tr><th>订单号</th><th>供应商及配件</th><th>订单内容</th><th>产品成本</th></tr></thead>
       ${result.orders.map((order,index)=>`<tbody class="finance-order-group">
       ${order.products.map((product,productIndex)=>{
         const line=order.product_cost_rows[productIndex];
@@ -90,10 +87,12 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
         return `<tr data-finance-order="${index}" data-finance-product="${productIndex}">
         ${productIndex===0?`<th scope="rowgroup" rowspan="${order.products.length}">
           ${escape(order.order_no)}
+          <span class="finance-order-date"><small>下单日期</small>${escape(order.order_date || '—')}</span>
           ${multi?`<div class="finance-order-total"><span>订单总成本</span><output data-finance-order-total>${escape(order.total_cost??'待填齐')}</output>
             ${legacyTotal==='—'?'':`<small>原整单成本 ${legacyTotal}</small>`}</div>`:''}
-        </th><td class="finance-order-meta" rowspan="${order.products.length}">${orderFacts(order)}</td>`:''}
-        <td class="finance-products">${productRowHtml(product,productIndex)}</td>
+        </th>`:''}
+        <td class="finance-order-meta">${productFacts(product)}</td>
+        <td class="finance-products">${productRowHtml(product,productIndex,{showSupplierAndEquipment:false})}</td>
         <td><form class="finance-cost">
           ${costLabel('product_cost','产品成本',line.costs.product_cost)}
           ${costLabel('blower_cost','气泵／风机',line.costs.blower_cost)}

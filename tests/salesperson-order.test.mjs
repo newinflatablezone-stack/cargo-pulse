@@ -170,6 +170,12 @@ test('merchandiser equipment and blower wattage reach finance by product and res
     {product_name:'城堡',type:'',quantity:1,watts:'950'}
   ]);
   const saved = store.all('orders').find(row=>row.id===order.id);
+  store.put('orders',{...saved,products:products.map((product,index)=>
+    index===2?{...product,product_name:products[0].product_name}:product)});
+  const [blower,,pump]=financeOrder().products;
+  assert.equal(blower.product_name,pump.product_name);
+  assert.deepEqual(blower.equipment.map(item=>[item.type,item.watts]),[['风机','750'],['风机','1100']]);
+  assert.deepEqual(pump.equipment.map(item=>[item.type,item.watts]),[['气泵','425'],['气泵','600']]);
   store.put('orders',{...saved,products:[{...products[0],blower:'不包风机'},...products.slice(1)]});
   assert.equal(financeOrder().blower_count,0);
   assert.equal(financeOrder().equipment.some(item=>item.product_name==='滑梯'),false);

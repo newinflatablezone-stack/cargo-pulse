@@ -162,6 +162,15 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
     assert.equal((await shipRow('ship-required')).freight_cost,'0');
     assert.equal((await shipRow('ship-required')).blower_tracking_no,'PUMP-123');
     assert.equal((await shipRow('ship-required')).tracking_no,'CARGO-456');
+    const editEquipmentTracking=async value=>fetch(baseUrl+'/rest/v1/orders?id=eq.ship-required&deleted_at=is.null&select=id,blower_tracking_no',{
+      method:'PATCH',headers:{...followerHeaders,Prefer:'return=representation'},body:JSON.stringify({blower_tracking_no:value})
+    });
+    const changedEquipmentTracking=await editEquipmentTracking('到港后发（800W）');
+    assert.equal(changedEquipmentTracking.status,200);
+    assert.deepEqual(await changedEquipmentTracking.json(),[{id:'ship-required',blower_tracking_no:'到港后发（800W）'}]);
+    assert.equal((await shipRow('ship-required')).tracking_no,'CARGO-456');
+    assert.equal((await editEquipmentTracking(null)).status,200);
+    assert.equal((await shipRow('ship-required')).blower_tracking_no,null);
     assert.equal((await transitionShip('ship-before','2026-12-06T15:59:59.000Z')).status,200);
     const batchForm=await (await shipRpc('order_financials',{id:'ship-split',action:'shipping_form'})).json();
     const batches=[{batch_name:'第一批',quantity:1,shipping_mode:'domestic_express',forwarder_name:'测试货代',shipped_at:start,blower_tracking_no:' BATCH-PUMP-1 '},

@@ -384,6 +384,13 @@ header nav{margin-left:auto}
 .tracking-detail dd{display:flex;flex-wrap:wrap;gap:7px}
 .tracking-detail dd span{display:inline-flex;align-items:center;gap:7px;padding:5px 8px;border:1px solid #dce6e1;border-radius:7px;background:#f5f8f6;color:#294e43}
 .tracking-detail dd b{font-size:10px;color:#718078;font-weight:600}
+.equipment-tracking-detail button{margin-inline-start:6px}
+.equipment-tracking-editor{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.equipment-tracking-detail [hidden]{display:none}
+.equipment-tracking-editor input{flex:1 1 140px;width:auto;min-width:0}
+.equipment-tracking-editor button{margin:0}
+.equipment-tracking-editor [role=status]{flex-basis:100%;margin:0;color:#a72720}
+.equipment-tracking-editor [role=status]:empty{display:none}
 .timeline-tracking{color:#24644f!important;font-weight:600}
 
 

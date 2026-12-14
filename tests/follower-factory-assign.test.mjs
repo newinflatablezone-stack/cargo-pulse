@@ -332,6 +332,12 @@ test('a supervisor opens the full order and saves a catalog factory at the botto
   });
   assert.match(productionDetail('domestic_express'), /<strong>运输方式：<\/strong>快递.*<h3>产品明细<\/h3>/);
   assert.doesNotMatch(productionDetail(null), /运输方式/);
+  const shipped = role => runInNewContext(source + '\ndetailHtml(order)', {
+    ...sandbox,profile:{role},order:{...savedOrder,current_step:'tracking',blower:'包气泵',blower_tracking_no:'到港后发（800W）'}
+  });
+  assert.match(shipped('follower'), /data-equipment-tracking-value>到港后发（800W）/);
+  assert.match(shipped('follower'), /data-equipment-tracking-editor hidden/);
+  assert.doesNotMatch(shipped('business'), /data-edit-equipment-tracking/);
 
   const calls = [];
   const button = { disabled: false };

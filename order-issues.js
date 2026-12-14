@@ -11,6 +11,11 @@ function createIssueView(afterSales) {
   const panelClass = afterSales ? 'q-after-sales' : 'q-order-issue';
   let context = null, identity = '', summary = null, request = null, generation = 0, summaryDialog = null, activeOrder = null;
 
+  function summaryIsOpen() {
+    return Boolean(summaryDialog?.isConnected && (!afterSales ||
+      (summaryDialog.classList.contains('q-after-sales-page') && new URLSearchParams(location.search).get('after-sales')==='1')));
+  }
+
   function rpc(action, values = {}) {
     return context.api('/rest/v1/rpc/order_issues', {method:'POST',body:JSON.stringify({action,...(afterSales ? {category:'after_sales'} : {}),...values})});
   }
@@ -38,7 +43,9 @@ function createIssueView(afterSales) {
           entry = document.createElement('button');
           entry.type = 'button'; entry.id = 'afterSalesSummary';
           entry.onclick = () => {
-            history.pushState({},'',location.pathname+'?after-sales=1');
+            if (new URLSearchParams(location.search).get('after-sales')!=='1') {
+              history.pushState({},'',location.pathname+'?after-sales=1');
+            }
             void showSummary();
           };
           anchor.after(entry);
@@ -86,7 +93,7 @@ function createIssueView(afterSales) {
     const pending = rpc('summary',afterSales?{}:{include_after_sales:true}).then(data => {
       if (revision !== generation) return;
       summary = data; paintHome();
-      if (summaryDialog?.isConnected) paintSummary();
+      if (summaryIsOpen()) paintSummary();
     }).catch(error => {
       if (revision !== generation) return;
       const hint = afterSales ? null : document.querySelector('.q-summary span');
@@ -99,10 +106,19 @@ function createIssueView(afterSales) {
   function mountHome(options) {
     context = options;
     const next = options.userId && options.backend === 'tencent-v1' ? options.userId : '';
-    if (next !== identity) {identity=next;generation++;summary=null;request=null;activeOrder=null;if(summaryDialog?.isConnected){if(afterSales)summaryDialog.remove();else summaryDialog.close();}document.querySelectorAll(`.q-dialog[data-issue-view="${panelClass}"]`).forEach(node=>node.close());if(afterSales)document.querySelector('#afterSalesSummary')?.remove();}
+    if (next !== identity) {
+      identity=next;generation++;summary=null;request=null;activeOrder=null;
+      if (summaryDialog?.isConnected) {
+        if (!afterSales) summaryDialog.close();
+        else if (summaryDialog.classList.contains('q-after-sales-page')) summaryDialog.replaceChildren();
+      }
+      summaryDialog=null;
+      document.querySelectorAll(`.q-dialog[data-issue-view="${panelClass}"]`).forEach(node=>node.close());
+      if(afterSales)document.querySelector('#afterSalesSummary')?.remove();
+    }
     if (!identity) return;
     paintHome();
-    if (afterSales && new URLSearchParams(location.search).get('after-sales')==='1' && !summaryDialog?.isConnected) {
+    if (afterSales && new URLSearchParams(location.search).get('after-sales')==='1' && !summaryIsOpen()) {
       void showSummary();
     } else if (!summary && !request) void sync(true).catch(()=>{});
   }
@@ -112,7 +128,7 @@ function createIssueView(afterSales) {
   window.addEventListener('focus', () => {if(identity)void sync(true).catch(()=>{});});
 
   function paintSummary() {
-    if (!summaryDialog?.isConnected) return;
+    if (!summaryIsOpen()) return;
     const start = summaryDialog.querySelector('.q-start-after-sales');
     if (start) start.hidden = !summary?.can_create;
     const filter = summaryDialog.querySelector('select').value;
@@ -166,7 +182,7 @@ function createIssueView(afterSales) {
   }
 
   async function showSummary() {
-    if (!summaryDialog?.isConnected) {
+    if (!summaryIsOpen()) {
       const content = `${afterSales ? '<button type="button" class="q-create q-start-after-sales" hidden>发起售后</button>' : '<p class="q-total"></p>'}<label>查看范围<select><option value="all">全部未结束</option><option value="waiting_follower">待跟单回复</option><option value="waiting_business">待业务员确认</option>${afterSales ? '<option value="closed">已解决</option><option value="history">全部记录</option>' : ''}</select></label>${afterSales ? '<label>工厂<select name="factory_filter"><option value="">全部工厂</option></select></label>' : ''}<p class="q-error" role="alert"></p><div class="q-list"></div>`;
       if (afterSales) {
         const main = document.querySelector('#app main');
@@ -175,6 +191,7 @@ function createIssueView(afterSales) {
         main.innerHTML = `<section class="q-modal q-page-content"><div class="q-page-heading"><h1>售后</h1><button type="button" class="q-return">返回订单中心</button></div><section class="q-after-sales-form" hidden></section>${content}</section>`;
         summaryDialog = main;
         main.querySelector('.q-return').onclick = () => {
+          summaryDialog=null;
           history.pushState({},'',location.pathname);
           context.renderHome();
         };
@@ -184,7 +201,7 @@ function createIssueView(afterSales) {
       if (start) start.onclick = startAfterSales;
     }
     paintSummary();
-    try {await sync(true);}catch(error){if(summaryDialog?.isConnected)summaryDialog.querySelector('.q-error').textContent=error.message;}
+    try {await sync(true);}catch(error){if(summaryIsOpen())summaryDialog.querySelector('.q-error').textContent=error.message;}
   }
 
   async function startAfterSales() {
@@ -197,11 +214,11 @@ function createIssueView(afterSales) {
       const matches = orders.filter(order => orderNumber(order.order_no) === orderNumber(fields.order_no.value));
       if (matches.length !== 1) throw Error(matches.length ? '该单号匹配多笔订单，请联系主管核对' : '请输入有权限的完整订单号，或从推荐中选择');
       await rpc('create', {order_id:matches[0].id, factory:fields.factory.value, body, request_id:requestId});
-      if (revision !== generation || !summaryDialog?.isConnected) return;
+      if (revision !== generation || !summaryIsOpen() || !host.isConnected) return;
       summaryDialog.querySelector('select').value = 'all';
       void issueView.sync(true).catch(()=>{});
       void sync(true).catch(error => {
-        const hint = summaryDialog?.querySelector('.q-error');
+        const hint = summaryIsOpen() && summaryDialog.querySelector('.q-error');
         if (hint) hint.textContent = '售后已提交，刷新汇总失败：' + error.message;
       });
     }, '<label>订单号<input name="order_no" list="after-sales-order-options" autocomplete="off" required disabled placeholder="正在加载订单…"></label><datalist id="after-sales-order-options"></datalist><label>工厂<input name="factory" list="after-sales-factory-options" autocomplete="off" maxlength="120" required placeholder="选择已有工厂或输入新名称"></label><datalist id="after-sales-factory-options"></datalist>',host);

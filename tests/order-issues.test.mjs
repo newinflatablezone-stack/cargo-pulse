@@ -177,6 +177,49 @@ test('Shopify intake deduplicates numbers and enforces claim and handoff roles',
   assert.throws(()=>call(business,'submit',{id:imported.id}),error=>error.status===409);
 });
 
+test('after-sales reopens after another page reuses the same main element',async()=>{
+  const source=readFileSync(new URL('../order-issues.js',import.meta.url),'utf8');
+  const location={pathname:'/',search:''};
+  const list={innerHTML:'',querySelectorAll:()=>[]};
+  const filter={value:'all'};
+  const returnButton={};
+  const main={
+    className:'',innerHTML:'',isConnected:true,
+    classList:{contains:name=>main.className===name},
+    querySelector(selector){
+      assert.equal(main.className,'q-after-sales-page');
+      return {'.q-return':returnButton,'.q-list':list,select:filter}[selector]||null;
+    },
+    querySelectorAll:()=>[filter]
+  };
+  let afterSalesButton, poll;
+  const history={pushState(_state,_title,url){location.search=new URL(url,'https://example.test').search}};
+  const anchor={after(node){afterSalesButton=node}};
+  const document={
+    createElement:()=>({}),querySelectorAll:()=>[],addEventListener:()=>{},
+    querySelector(selector){return {'#app main':main,'#imageResource':anchor,'#afterSalesSummary':afterSalesButton}[selector]||null}
+  };
+  const view=runInNewContext(source.slice(source.indexOf('const escape ='),source.indexOf('const afterSalesView'))+'\ncreateIssueView(true)',{
+    location,history,URLSearchParams,document,window:{addEventListener:()=>{}},setInterval(callback){poll=callback}
+  });
+  view.mountHome({userId:'sales',backend:'tencent-v1',api:async()=>({issues:[]}),renderHome(){main.className='orders-home'}});
+  afterSalesButton.onclick();
+  assert.match(main.innerHTML,/<h1>售后<\/h1>/);
+  history.pushState({},'','/?profit-analysis=1');
+  main.className='profit-analysis-page';
+  main.innerHTML='<h1>利润分析</h1>';
+  await Promise.resolve();
+  poll();
+  await Promise.resolve();
+  assert.equal(main.innerHTML,'<h1>利润分析</h1>');
+  afterSalesButton.onclick();
+  assert.match(main.innerHTML,/<h1>售后<\/h1>/);
+  assert.equal(location.search,'?after-sales=1');
+  returnButton.onclick();
+  assert.equal(location.search,'');
+  assert.equal(main.className,'orders-home');
+});
+
 test('shared after-sales follow-up loads current order details and product photos',async()=>{
   const app=readFileSync(new URL('../app-v2.js',import.meta.url),'utf8');
   const followup=readFileSync(new URL('../order-issues.js',import.meta.url),'utf8');

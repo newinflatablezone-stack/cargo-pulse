@@ -316,10 +316,10 @@ test('shared monthly summary is the same for viewers and salespeople, and a week
   assert.equal(unsaved.includes('<form'), false);
   assert.equal(unsaved.includes('导出 Excel'), false);
   const unsavedOwn = unsaved.slice(unsaved.indexOf('data-own="true"'), unsaved.indexOf('</tbody>', unsaved.indexOf('data-own="true"')));
-  assert.equal(unsavedOwn.match(/<input /g).length, 5);
+  assert.equal(unsavedOwn.match(/<input /g).length, 10);
   assert.match(unsavedOwn, /<textarea name="note"/);
   assert.equal(unsavedOwn.includes('class="sheet-label">周报<'), false);
-  assert.equal(unsaved.match(/class="weekly-report-save"/g).length, 1);
+  assert.equal(unsaved.match(/class="weekly-report-save"/g).length, 2);
   assert.equal(unsaved.includes('value="22"'), false);
   assert.match(unsavedOwn, /data-week="2026-11-12"/);
   assert.match(unsaved, /2026年11月/);
@@ -329,9 +329,10 @@ test('shared monthly summary is the same for viewers and salespeople, and a week
   assert.equal((unsaved.match(/data-own="true"/g) || []).length, 1);
   assert.match(unsavedOwn, /name="note" data-week="2026-11-12"/);
   assert.equal(unsavedOwn.includes('name="inquiries" data-week="2026-10-29"'), false);
+  assert.match(unsavedOwn, /name="inquiries" data-week="2026-11-05"[^>]*value=""/);
   assert.match(unsavedOwn, /name="inquiries" data-week="2026-11-12"/);
   assert.match(unsavedOwn, /name="ai_inquiries" data-week="2026-11-12"/);
-  assert.equal((unsavedOwn.match(/class="weekly-report-save"/g) || []).length, 1);
+  assert.equal((unsavedOwn.match(/class="weekly-report-save"/g) || []).length, 2);
   const currentOpen = renderWeeklyReport({
     access: 'submit',
     reports: history.reports.map(row => ({ ...row, user_id: row.salesperson_name })),
@@ -353,6 +354,21 @@ test('shared monthly summary is the same for viewers and salespeople, and a week
   assert.equal(currentOpen.includes('>Demi<'), false);
   assert.equal(currentOpen.includes('>Rayna<'), false);
   assert.equal(currentOpen.includes('三人合计'), false);
+});
+
+test('missing weeks can be filled across months and a saved previous week displays its data', () => {
+  const settings = {access:'submit', today:'2026-12-31', viewerId:'sherry'};
+  const empty = renderWeeklyReport(settings);
+  assert.match(empty, /data-month="2027-01"[\s\S]*data-month="2026-12"/);
+  assert.match(empty, /name="inquiries" data-week="2026-12-31"[^>]*value=""/);
+  assert.match(empty, /name="inquiries" data-week="2026-12-24"[^>]*value=""/);
+  const report = {id:'previous', user_id:'sherry', salesperson_name:'Sherry',
+    week_start:'2026-12-24', week_end:'2026-12-30', inquiries:'0'};
+  const saved = renderWeeklyReport({...settings,reports:[report]});
+  assert.match(saved, /data-metric="inquiries" data-week="2026-12-24" data-raw="0">0</);
+  assert.doesNotMatch(saved, /name="inquiries" data-week="2026-12-24"/);
+  const gap = renderWeeklyReport({...settings,reports:[{...report,week_start:'2026-12-10',week_end:'2026-12-16'}]});
+  assert.match(gap, /name="inquiries" data-week="2026-12-17"[^>]*value=""/);
 });
 
 test('the spreadsheet keeps other months separate and uses 合计 when the people are not exactly the three', () => {

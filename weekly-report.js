@@ -288,13 +288,13 @@ function viewerSalesName(reports, viewerId) {
   return named ? String(named.salesperson_name).trim() : '本人';
 }
 
-function sheetWeeks(rows, current) {
+function sheetWeeks(rows, scheduled) {
   const weeks = new Map();
   for (const row of rows) {
     if (!DATE_ONLY.test(String(row?.week_start || ''))) continue;
     weeks.set(row.week_start, { week_start: row.week_start, week_end: weekEndOf(row) });
   }
-  if (current) weeks.set(current.week_start, current);
+  for (const week of scheduled) weeks.set(week.week_start, week);
   return [...weeks.values()].sort((a, b) => a.week_start.localeCompare(b.week_start));
 }
 
@@ -320,8 +320,10 @@ function numberCell(row, name, week, metric, decimal, editable) {
   return `<td class="sheet-num" data-person="${escapeHtml(name)}" data-metric="${metric}" data-week="${escapeHtml(week.week_start)}"><input name="${metric}" data-week="${escapeHtml(week.week_start)}" inputmode="${decimal ? 'decimal' : 'numeric'}" value="${escapeHtml(value)}" autocomplete="off"></td>`;
 }
 
-function personBlock(name, rows, weeks, own, current) {
-  const editableWeeks = new Set(weeks.filter(week => own && current && week.week_start === current.week_start && !findSheetRow(rows, name, week.week_start, own.viewerId)).map(week => week.week_start));
+function personBlock(name, rows, weeks, own) {
+  const savedWeeks = new Set(rows.filter(row => row.user_id === own?.viewerId).map(row => row.week_start));
+  const editableWeeks = new Set(weeks.filter(week => own?.viewerName === name &&
+    week.week_start <= own.current.week_start && !savedWeeks.has(week.week_start)).map(week => week.week_start));
   const span = weeks.length + 2;
   const head = `<tr class="sheet-banner"><th colspan="${span}">${escapeHtml(name)}</th></tr><tr class="sheet-head"><th>项目</th>${weeks.map(week => `<th>${escapeHtml(weeklyReportWeekShortLabel(week.week_start, week.week_end))}</th>`).join('')}<th>合计</th></tr><tr class="sheet-dates"><td></td>${weeks.map(week => `<td>${escapeHtml(week.week_start)} 至 ${escapeHtml(week.week_end)}</td>`).join('')}<td></td></tr>`;
   const metrics = SHEET_METRICS.map(([metric, label, decimal]) => {
@@ -358,22 +360,32 @@ function grandBlock(title, rows, names, weeks) {
 
 function summaryTables(reports, edit = null) {
   const months = groupWeeklyReportsByMonth(reports);
-  const currentMonth = edit?.current ? weeklyReportMonthKey(edit.current.week_end) : '';
-  const ownsCurrent = Boolean(edit?.viewerId && reports.some(row => row.user_id === edit.viewerId && row.week_start === edit.current.week_start));
-  if (edit?.canSubmit && currentMonth && !ownsCurrent && !months.some(group => group.month === currentMonth)) {
-    months.push({ month: currentMonth, label: weeklyReportMonthLabel(currentMonth), rows: [] });
+  const scheduledByMonth = new Map();
+  if (edit?.canSubmit) {
+    const firstWeek = reports.reduce((first, row) => calendarUtc(row.week_start || '') && row.week_start < first
+      ? row.week_start : first, addCalendarDays(edit.current.week_start, -7));
+    for (let weekStart = firstWeek; weekStart <= edit.current.week_start; weekStart = addCalendarDays(weekStart, 7)) {
+      const week = { week_start: weekStart, week_end: addCalendarDays(weekStart, 6) };
+      const month = weeklyReportMonthKey(week.week_end);
+      if (!scheduledByMonth.has(month)) scheduledByMonth.set(month, []);
+      scheduledByMonth.get(month).push(week);
+    }
+    for (const month of scheduledByMonth.keys()) {
+      if (!months.some(group => group.month === month)) months.push({ month, label: weeklyReportMonthLabel(month), rows: [] });
+    }
     months.sort((a, b) => b.month.localeCompare(a.month));
   }
   if (!months.length) return '<p class="weekly-report-empty">还没有周报。</p>';
   return months.map(group => {
-    const includeCurrent = Boolean(edit?.canSubmit && !ownsCurrent && group.month === currentMonth);
-    const weeks = sheetWeeks(group.rows, includeCurrent ? edit.current : null);
+    const scheduled = scheduledByMonth.get(group.month) || [];
+    const weeks = sheetWeeks(group.rows, scheduled);
     const names = orderedNames([...new Set(group.rows.map(personName))]);
-    if (edit?.canSubmit && !names.includes(edit.viewerName) && (includeCurrent || group.rows.some(row => row.user_id === edit.viewerId))) names.push(edit.viewerName);
+    if (scheduled.some(week => !group.rows.some(row => row.user_id === edit.viewerId && row.week_start === week.week_start)) &&
+        !names.includes(edit.viewerName)) names.push(edit.viewerName);
     const ordered = orderedNames(names);
     const blocks = ordered.map(name => {
       const canEdit = edit?.canSubmit && (name === edit.viewerName || group.rows.some(row => row.user_id === edit.viewerId && personName(row) === name));
-      return personBlock(name, group.rows, weeks, canEdit ? edit : null, includeCurrent && name === edit.viewerName ? edit.current : null);
+      return personBlock(name, group.rows, weeks, canEdit ? edit : null);
     }).join('');
     const total = edit?.canSubmit ? '' : grandBlock(weeklyReportTotalTitle(ordered), group.rows, ordered, weeks);
     return `<section class="sheet-month" data-month="${escapeHtml(group.month)}"><p class="sheet-subtitle">${escapeHtml(group.label)}&nbsp;&nbsp;&nbsp;&nbsp;周期为周四至周三（北京时间）</p><div class="sheet-scroll"><table class="sheet">${blocks}${total}</table></div></section>`;
@@ -386,7 +398,7 @@ export function renderWeeklyReport({ access = 'view', reports = [], today = new 
   const canSubmit = access === 'submit';
   const reminder = canSubmit ? weeklyReminder(todayIso, savedOwnCurrentWeek(reports, current.week_start, viewerId)) : null;
   const reminderHtml = reminder ? `<p class="${reminder.kind === 'due' ? 'weekly-report-reminder' : 'weekly-report-defer'}" role="${reminder.kind === 'due' ? 'alert' : 'status'}">${escapeHtml(reminder.text)}</p>` : '';
-  const heading = `<div class="weekly-report-head"><div><p class="kicker">WEEKLY REPORT</p><h1>周报</h1><p>${canSubmit ? '只显示本人的周报。已提交的周报可单独修改备注。' : '查看各业务员的月度汇总，不能代为保存。'}</p></div><div class="weekly-report-head-actions"><button type="button" id="closeWeeklyReport">← 返回订单中心</button></div></div>`;
+  const heading = `<div class="weekly-report-head"><div><p class="kicker">WEEKLY REPORT</p><h1>周报</h1><p>${canSubmit ? '只显示本人的周报。漏填的周次可以补填，已提交的周报可单独修改备注。' : '查看各业务员的月度汇总，不能代为保存。'}</p></div><div class="weekly-report-head-actions"><button type="button" id="closeWeeklyReport">← 返回订单中心</button></div></div>`;
   const visible = canSubmit && viewerId ? reports.filter(row => row.user_id === viewerId) : reports;
   const edit = canSubmit && viewerId ? { canSubmit, viewerId, viewerName: viewerSalesName(visible, viewerId), current } : null;
   return `<section class="weekly-report-shell" data-access="${canSubmit ? 'submit' : 'view'}">${heading}${reminderHtml}<div class="weekly-report-summary">${summaryTables(visible, edit)}</div></section>`;
@@ -395,8 +407,14 @@ export function renderWeeklyReport({ access = 'view', reports = [], today = new 
 export async function mountWeeklyReport(page, { api, onClose, today = () => new Date() } = {}) {
   let data = { access: 'view', reports: [], viewer_id: '' };
   const paint = () => {
+    const draftFields = '.sheet-num input, .sheet-note textarea';
+    const draftKey = input => `${input.dataset.week}:${input.name}`;
+    const drafts = new Map([...page.querySelectorAll(draftFields)].map(input => [draftKey(input), input.value]));
     page.className = 'weekly-report-page';
     page.innerHTML = renderWeeklyReport({ ...data, today: today(), viewerId: data.viewer_id || '' });
+    for (const input of page.querySelectorAll(draftFields)) {
+      if (drafts.has(draftKey(input))) input.value = drafts.get(draftKey(input));
+    }
     page.querySelector('#closeWeeklyReport')?.addEventListener('click', event => {
       event.stopPropagation();
       onClose?.();
@@ -421,6 +439,7 @@ export async function mountWeeklyReport(page, { api, onClose, today = () => new 
       });
     };
     page.querySelectorAll('.sheet-num input').forEach(input => input.addEventListener('input', refreshSheetSums));
+    if (drafts.size) refreshSheetSums();
     page.querySelectorAll('.sheet-note textarea').forEach(input => {
       const button = input.closest('.sheet-note')?.querySelector('[data-report]');
       if (button) input.addEventListener('input', () => { button.textContent = '保存备注'; });
@@ -457,8 +476,9 @@ export async function mountWeeklyReport(page, { api, onClose, today = () => new 
       }
       button.disabled = true;
       try {
-        await api('/rest/v1/rpc/weekly_report', { method: 'POST', body: JSON.stringify({ action: 'save', ...parsed.value, note }) });
-        await load();
+        const { report } = await api('/rest/v1/rpc/weekly_report', { method: 'POST', body: JSON.stringify({ action: 'save', ...parsed.value, note }) });
+        data.reports = [...data.reports.filter(row => row.id !== report.id), report];
+        if (page.isConnected !== false) paint();
       } catch (caught) {
         if (error) error.textContent = caught.message || '保存失败';
         button.disabled = false;

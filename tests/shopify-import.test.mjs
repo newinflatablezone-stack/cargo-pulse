@@ -259,25 +259,33 @@ test('existing unclaimed Shopify fee orders go to the recycle bin without changi
   const saved={id:'extra',order_no:'#9089',shopify_order_id:'gid://shopify/Order/9089',current_step:'sales_supplement',products:[fee]};
   const balance={id:'balance',order_no:'#9024',shopify_order_id:'gid://shopify/Order/9024',current_step:'sales_supplement',
     product_name:'Balance payment for 12 bubbles by sea shipping'};
+  const designFee='Design fee for 2 pcs inflatable obstacle course mock up';
+  const expressCharge='Extra charge for express cost of the zorb ball order';
   store.put('orders',saved);
   store.put('orders',balance);
+  store.put('orders',{...balance,id:'design-fee',order_no:'#9093',shopify_order_id:'gid://shopify/Order/9093',
+    products:[{product_name:designFee,quantity:1}]});
+  store.put('orders',{...balance,id:'express-charge',order_no:'#9094',shopify_order_id:'gid://shopify/Order/9094',product_name:expressCharge});
   store.put('orders',{...saved,id:'placed',order_no:'#9090',shopify_order_id:'gid://shopify/Order/9090',current_step:'production'});
   store.put('orders',{...saved,id:'mixed',order_no:'#9091',shopify_order_id:'gid://shopify/Order/9091',products:[fee,{product_name:'Inflatable Arch',quantity:1}]});
   store.put('shopify_order_intake',{id:saved.shopify_order_id,order_no:saved.order_no,product_name:fee.product_name});
-  assert.equal(store.archiveUnclaimedShopifyExtraCosts(),2);
+  assert.equal(store.archiveUnclaimedShopifyExtraCosts(),4);
   const rows=Object.fromEntries(store.all('orders').map(row=>[row.id,row]));
   assert.ok(rows.extra.deleted_at);
   assert.ok(rows.balance.deleted_at);
+  assert.ok(rows['design-fee'].deleted_at);
+  assert.ok(rows['express-charge'].deleted_at);
   assert.equal(rows.placed.deleted_at,undefined);
   assert.equal(rows.mixed.deleted_at,undefined);
   assert.ok(store.all('shopify_order_intake')[0].submitted_at);
   assert.equal(store.archiveUnclaimedShopifyExtraCosts(),0);
   assert.equal(store.importShopifyOrder({...saved,id:'gid://shopify/Order/9092',order_no:'#9092'}),null);
-  for (const name of ['Cost for 2 logos','Different price for a bigger size inflatable water slide',
+  for (const name of [designFee,expressCharge,'Cost for 2 logos','Different price for a bigger size inflatable water slide',
     'Balance Payment for 36ftx36ft inflatable green house tent with air blower by sea','补运费']) {
     assert.equal(shopifyExtraCostLine(name),true,name);
   }
-  for (const name of ['Inflatable bounce house with logo','Balance beam gymnastics mat','Custom logo inflatable arch']) {
+  for (const name of ['Inflatable bounce house with logo','Balance beam gymnastics mat','Custom logo inflatable arch',
+    'Inflatable obstacle course with custom design','Express zorb ball']) {
     assert.equal(shopifyExtraCostLine(name),false,name);
   }
 });

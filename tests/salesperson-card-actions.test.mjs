@@ -10,6 +10,20 @@ const supervisor = app.slice(app.indexOf('const SUPERVISOR_EMAIL='), app.indexOf
 const follow = app.slice(app.indexOf('function canFollowOrders('), app.indexOf('const factoryExportSelection'));
 const LEGACY = '<i>查看详情 →</i>';
 
+test('shipment reminder and optional tracking field include pumps and blowers by product', () => {
+  const helpers=app.slice(app.indexOf('function shippingOrderIncludesEquipment('),app.indexOf('function shippingFinancialSection('));
+  const {notice,tracking}=run(helpers+'\nnotice=shippingEquipmentNotice; tracking=shippingEquipmentTracking;', {esc:String});
+  for(const blower of ['包风机','包气泵']){
+    const order={products:[{blower:'不包风机'},{blower}]};
+    assert.doesNotMatch(notice(order), /\bhidden\b/);
+    assert.match(tracking(order), /风机／气泵单号（选填）/);
+    assert.doesNotMatch(tracking(order), /\b(?:required|disabled)\b/);
+    assert.match(tracking(order,true), /name="batch_blower_tracking_no"/);
+  }
+  assert.match(notice({blower:'不包气泵'}), /\bhidden\b/);
+  assert.match(tracking({blower:'不包气泵'}), /\bdisabled\b/);
+});
+
 test('order profit shows a dash when missing and marks only rates below 20 percent red', () => {
   const helpers=app.slice(app.indexOf('function lowOrderProfit('),app.indexOf('function orderProfitSlot('));
   const {render}=run(helpers+'\nrender=orderProfitContent;', {});

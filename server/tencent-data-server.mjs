@@ -275,6 +275,14 @@ async function authRoute(req, res, url) {
   throw Object.assign(Error('不支持的登录操作'), { status: 404 });
 }
 
+function equipmentTrackingNumber(value) {
+  if (value==null) return null;
+  if (typeof value!=='string' || value.trim().length>120) {
+    throw Object.assign(Error('风机／气泵单号最多可填写 120 个字符'),{status:400});
+  }
+  return value.trim() || null;
+}
+
 async function rpc(req, res, name, body, user) {
   if (name === 'lookup_customer_tracking') {
     return send(res, 200, lookupCustomerTracking(store, typeof body?.p_email === 'string' ? body.p_email : ''));
@@ -399,7 +407,7 @@ async function rpc(req, res, name, body, user) {
       const days=air?10:sea?(sea_region==='europe'?14:10):warehouse&&overseas_method==='truck'?5:2;
       const shipped_at=date.toISOString();
       return {order_id:order.id,batch_name,quantity,shipping_mode,forwarder_name,shipped_at,step_started_at:shipped_at,
-        sea_region:sea?sea_region:null,overseas_method:warehouse?overseas_method:null,blower_tracking_no:batch.blower_tracking_no||null,
+        sea_region:sea?sea_region:null,overseas_method:warehouse?overseas_method:null,blower_tracking_no:equipmentTrackingNumber(batch.blower_tracking_no),
         current_step:air?'air_pickup':sea?'domestic_customs':'tracking',step_deadline:new Date(+date+days*86400000).toISOString()};
     });
     if(shipments.reduce((sum,row)=>sum+row.quantity,0)!==Number(order.quantity))throw Object.assign(Error('各批数量合计必须等于订单数量'),{status:400});
@@ -451,6 +459,7 @@ async function rpc(req, res, name, body, user) {
       ...order,
       ...financials,
       ...(body.target_shipping ? { shipped_at: shipping.shipped_at, shipping_mode: shipping.shipping_mode, forwarder_name: shipping.forwarder_name, sea_region: shipping.sea_region || null, overseas_method: shipping.overseas_method || null } : {}),
+      ...(startingShipment && Object.hasOwn(shipping,'blower_tracking_no') ? { blower_tracking_no:equipmentTrackingNumber(shipping.blower_tracking_no) } : {}),
       ...(body.target_tracking_no ? { tracking_no: body.target_tracking_no } : {}),
       current_step: body.target_next_step,
       step_started_at: transitionTime,

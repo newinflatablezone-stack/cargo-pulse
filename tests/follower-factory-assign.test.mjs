@@ -235,6 +235,7 @@ test('a supervisor opens the full order and saves a catalog factory at the botto
     line('salespersonOrderNoLabel'),
     line('salespersonShippingLabel'),
     line('salespersonBlowerLabel'),
+    app.slice(app.indexOf('function shippingOrderIncludesEquipment('),app.indexOf('function shippingEquipmentNotice(')),
     line('salespersonSubmittedValue'),
     line('factorySelectionReviewHtml'),
     line('detailHtml'),

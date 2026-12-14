@@ -117,6 +117,26 @@ test('supervisor profit uses complete product costs without adding the old order
   assert.equal(read().costs.product_cost,'75');
 });
 
+test('supervisor profit analysis lists orders from November 5 with independent cost and freight', t => {
+  const {store,supervisor,business,follower}=fixture(t);
+  const base={current_step:'production',product_name:'滑梯',order_total_usd:'100',freight_cost:'0',blower:'不包风机'};
+  store.put('orders',{...base,id:'before',order_no:'PRIOR',order_date:'2026-11-04'});
+  store.put('orders',{...base,id:'on',order_no:'ON',order_date:'2026-11-05'});
+  store.put('orders',{...base,id:'new',order_no:'NEW',order_date:'2026-11-06',freight_cost:null});
+  store.put('orders',{...base,id:'draft',order_no:'DRAFT',order_date:'2026-11-07',current_step:'salesperson_draft'});
+  store.put('orders',{...base,id:'trash',order_no:'TRASH',order_date:'2026-11-07',deleted_at:'2026-11-08'});
+  store.db.prepare('INSERT INTO finance_order_costs VALUES (?,?,?)').run('on','100',null);
+  const {orders}=store.orderFinancials(supervisor.id,{action:'profit_analysis'});
+  assert.deepEqual(orders,[
+    {id:'new',order_no:'NEW',product_name:'滑梯',order_date:'2026-11-06',total_cost:null,freight_cost:null,profit_rate:null},
+    {id:'on',order_no:'ON',product_name:'滑梯',order_date:'2026-11-05',total_cost:'100',freight_cost:'0',profit_rate:100/650*0.95}
+  ]);
+  assert.equal(orders[1].profit_rate,store.orderFinancials(supervisor.id,{id:'on',action:'profit'}).profit_rate);
+  for(const actor of [business,follower]){
+    assert.throws(()=>store.orderFinancials(actor.id,{action:'profit_analysis'}),{status:403});
+  }
+});
+
 test('salespeople can fill missing list totals from December 1, including unclaimed orders', t => {
   const { store, business, other, follower } = fixture(t);
   const enter = (who, order, order_total_usd) => store.orderFinancials(who.id, {

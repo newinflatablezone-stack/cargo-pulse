@@ -1378,20 +1378,43 @@ export class TencentDataStore {
     fail('不支持的财务操作');
   }
 
-  orderProfitRate(order) {
-    if (!present(order.freight_cost) || !present(order.order_total_usd)) return null;
+  orderFinanceTotalCost(order) {
     const items = Array.isArray(order.products) ? order.products.filter(Boolean) : [];
-    const {total_cost} = this.financeCostRows(order,items.length?items:[order]);
+    return this.financeCostRows(order,items.length?items:[order]).total_cost;
+  }
+
+  orderProfitRate(order, totalCost) {
+    if (!present(order.freight_cost) || !present(order.order_total_usd)) return null;
+    const total_cost=totalCost===undefined?this.orderFinanceTotalCost(order):totalCost;
     if (total_cost===null) return null;
     const [cost,freight,total]=[total_cost,order.freight_cost,order.order_total_usd].map(Number);
     if (![cost,freight,total].every(Number.isFinite) || total<=0) return null;
     return (cost + freight) / (total * 6.5) * 0.95;
   }
 
+  profitAnalysisOrders() {
+    const orders=this.all('orders').filter(order=>order.order_no && !order.deleted_at && order.current_step!==SALESPERSON_DRAFT)
+      .map(order=>({order,date:financeOrderDate(order)})).filter(({date})=>date>='2026-11-05');
+    orders.sort((a,b)=>b.date.localeCompare(a.date) || String(b.order.created_at||'').localeCompare(String(a.order.created_at||'')) ||
+      a.order.id.localeCompare(b.order.id));
+    return orders.map(({order,date})=>{
+      const total_cost=this.orderFinanceTotalCost(order);
+      return {
+        id:order.id,order_no:order.order_no,product_name:order.product_name||'',order_date:date,
+        total_cost,freight_cost:present(order.freight_cost)?order.freight_cost:null,
+        profit_rate:this.orderProfitRate(order,total_cost)
+      };
+    });
+  }
+
   orderFinancials(userId, input = {}) {
     const fail = (message, status) => { throw Object.assign(Error(message), { status }); };
     const actor = this.profile(userId);
     if (!actor || actor.disabled_at || actor.role === 'finance') fail('没有权限', 403);
+    if (input.action==='profit_analysis') {
+      if (!this.isSupervisor(userId)) fail('没有权限',403);
+      return {orders:this.profitAnalysisOrders()};
+    }
     if (input.action==='profits') {
       if (!this.isSupervisor(userId)) fail('没有权限',403);
       if (!Array.isArray(input.ids) || input.ids.length>100 ||

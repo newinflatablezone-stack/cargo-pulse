@@ -177,7 +177,7 @@ test('a supervisor opens the full order and saves a catalog factory at the botto
   assert.match(catalog, /其他（手动输入）<\/option><\/select>/);
   assert.equal(gate.includes('openFollowerFactoryAssign'), false);
   assert.match(gate, /!followerFactorySaved\(o\)\)return false;openShopifyCreate/);
-  assert.match(app, /d\.innerHTML=detailHtml\(o\);d\.showModal\(\);bindFollowerFactoryAssign\(d\.querySelector\('#followerFactoryForm'\),o,d,!isSupervisor\(\)\);mountSupervisorSalesImages\(d,o\);void mountIssueOrder\(o,d\);keepSupervisorFactoryAtBottom\(d\)/);
+  assert.match(app, /d\.innerHTML=detailHtml\(o\);\s*d\.showModal\(\);\s*bindFollowerFactoryAssign\(d\.querySelector\('#followerFactoryForm'\),o,d,!isSupervisor\(\)\);\s*mountSupervisorSalesImages\(d,o\);\s*void mountIssueOrder\(o,d\);\s*keepSupervisorFactoryAtBottom\(d\)/);
   assert.match(app, /if\(canReviewFactorySelection\(o\)\)return factorySelectionReviewHtml\(o\)/);
   assert.match(app, /function factorySelectionReviewHtml\(o\)\{const note=o\.abnormal_note\|\|o\.requirements\|\|'';return `<div class="detail supervisor-sales-review">/);
   assert.equal(app.includes('supervisor&&!followerFactorySaved(o)?followerFactoryAssignHtml(o)'), false);

@@ -25,13 +25,38 @@ test('shipment reminder and optional tracking field include pumps and blowers by
 });
 
 test('order profit shows a dash when missing and marks only rates below 20 percent red', () => {
-  const helpers=app.slice(app.indexOf('function lowOrderProfit('),app.indexOf('function orderProfitSlot('));
+  const helpers=app.slice(app.indexOf('function lowOrderProfit('),app.indexOf('async function openProfitAnalysis('));
   const {render}=run(helpers+'\nrender=orderProfitContent;', {});
-  assert.match(render(null), /<strong>-<\/strong>/);
+  assert.equal(render(null),'-');
   assert.match(render(0), /class="order-profit-low">0\.00%/);
   assert.match(render(0.195), /class="order-profit-low">19\.50%/);
   assert.match(render(0.2), /class="">20\.00%/);
   assert.match(render(0.25), /class="">25\.00%/);
+});
+
+test('profit analysis displays the four columns and opens an order in the existing detail dialog', async () => {
+  const code=app.slice(app.indexOf('function lowOrderProfit('),app.indexOf('function mountEquipmentTrackingEditor('));
+  let clickHandler;
+  const button={dataset:{profitOrder:'sample'}};
+  const status={textContent:''};
+  const results={innerHTML:'',addEventListener(name,handler){clickHandler=handler}};
+  const main={isConnected:true,className:'',classList:{contains(name){return main.className===name}},
+    querySelector(selector){return selector==='[role=status]'?status:selector==='.profit-analysis-results'?results:{}}};
+  const dialog={};
+  const opened=[];
+  const sandbox=run(code+'\nopen=openProfitAnalysis;',{
+    isSupervisor:()=>true,esc:String,setTimeout:()=>{},$:selector=>selector==='#app main'?main:dialog,
+    orderFinancialRequest:async()=>({orders:[{id:'sample',order_no:'#9101',product_name:'滑梯',order_date:'2026-11-05',
+      total_cost:'100',freight_cost:null,profit_rate:null}]}),
+    api:async()=>[{id:'sample'}],openOrderDetail:(order,target)=>opened.push([order.id,target])
+  });
+  await sandbox.open(false);
+  assert.match(results.innerHTML, /订单标题.*财务成本.*跟单运费.*利润率/);
+  assert.match(results.innerHTML, />滑梯<\/button>/);
+  assert.match(results.innerHTML, /data-label="财务成本">¥100<\/td>/);
+  assert.match(results.innerHTML, /data-label="跟单运费">没填<\/td>/);
+  await clickHandler({target:{closest:()=>button}});
+  assert.deepEqual(opened,[['sample',dialog]]);
 });
 
 function run(code, sandbox) {

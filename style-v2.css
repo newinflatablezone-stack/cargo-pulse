@@ -1313,27 +1313,14 @@ header nav{margin-left:auto}
 .order-equipment-line label{margin:0}
 .order-equipment-form [role=status]:empty{display:none}
 .order-profit-low{color:#b52221}
-.profit-analysis{max-width:1150px;margin:auto}
 .profit-analysis-header{display:flex;justify-content:space-between;align-items:center;gap:12px}
 .profit-analysis-header h1{margin:0;color:#174438}
 .profit-analysis [role=status]{color:#516960}
-.profit-analysis-results:has(table){background:#fff;border:1px solid #dbe7df;border-radius:12px;overflow:hidden}
-.profit-analysis table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
-.profit-analysis th,.profit-analysis td{padding:12px 16px;text-align:right;border-bottom:1px solid #e2ece6;white-space:nowrap}
-.profit-analysis th:first-child{text-align:left;width:55%;white-space:normal;overflow-wrap:anywhere}
-.profit-analysis thead{background:#ecf4ef;color:#174438}
-.profit-analysis tr:last-child>td,.profit-analysis tbody tr:last-child>th{border-bottom:0}
-.profit-analysis tbody tr:nth-child(even){background:#f8fbf9}
-.profit-analysis th button{padding:0;border:0;background:transparent;color:#245b4a;text-align:left;font-weight:700;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
-.profit-analysis th small{display:block;margin-top:4px;color:#516960;font-weight:400}
-@media(max-width:650px){
-  .profit-analysis thead{display:none}
-  .profit-analysis table,.profit-analysis tbody{display:block}
-  .profit-analysis tbody tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:10px 12px;gap:8px;border-bottom:1px solid #e2ece6}
-  .profit-analysis tbody tr:last-child{border-bottom:0}
-  .profit-analysis th:first-child{grid-column:1/-1;width:auto}
-  .profit-analysis th,.profit-analysis td{padding:0;text-align:left;border:0;white-space:normal}
-  .profit-analysis td::before{content:attr(data-label);display:block;color:#516960;font-size:11px}
+.profit-analysis .order-panel:has(.profit-analysis-results:empty){display:none}
+.profit-analysis-results [data-profit-order]{padding:0;border:0;background:transparent;color:inherit;font-weight:inherit;text-align:left;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.profit-order-card footer{grid-template-columns:repeat(3,minmax(0,1fr));font-variant-numeric:tabular-nums}
+@media(min-width:801px){
+  .orders .profit-order-card{grid-template-columns:86px minmax(0,1fr) minmax(280px,0.8fr)}
 }
 @media(min-width:801px){
   .orders .order-card-money-layout{

@@ -46,15 +46,18 @@ test('profit analysis displays the four columns and opens an order in the existi
   const opened=[];
   const sandbox=run(code+'\nopen=openProfitAnalysis;',{
     isSupervisor:()=>true,esc:String,setTimeout:()=>{},$:selector=>selector==='#app main'?main:dialog,
-    orderFinancialRequest:async()=>({orders:[{id:'sample',order_no:'#9101',product_name:'滑梯',order_date:'2026-11-05',
+    orderFinancialRequest:async()=>({orders:[{id:'sample',order_no:'#9101',factory_order_no:'KNY8',product_name:'滑梯',order_date:'2026-11-05',
       total_cost:'100',freight_cost:null,profit_rate:null}]}),
     api:async()=>[{id:'sample'}],openOrderDetail:(order,target)=>opened.push([order.id,target])
   });
   await sandbox.open(false);
-  assert.match(results.innerHTML, /订单标题.*财务成本.*跟单运费.*利润率/);
+  assert.match(results.innerHTML, /class="order-card profit-order-card"/);
+  assert.match(results.innerHTML, /class="order-no">#9101/);
+  assert.match(results.innerHTML, /工厂单号 KNY8/);
   assert.match(results.innerHTML, />滑梯<\/button>/);
-  assert.match(results.innerHTML, /data-label="财务成本">¥100<\/td>/);
-  assert.match(results.innerHTML, /data-label="跟单运费">没填<\/td>/);
+  assert.match(results.innerHTML, /<small>财务成本<\/small>¥100<\/span>/);
+  assert.match(results.innerHTML, /<small>跟单运费<\/small>没填<\/span>/);
+  assert.match(results.innerHTML, /<small>利润率<\/small>-<\/span>/);
   await clickHandler({target:{closest:()=>button}});
   assert.deepEqual(opened,[['sample',dialog]]);
 });

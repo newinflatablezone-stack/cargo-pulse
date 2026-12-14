@@ -1392,15 +1392,33 @@ export class TencentDataStore {
     return (cost + freight) / (total * 6.5) * 0.95;
   }
 
-  profitAnalysisOrders() {
-    const orders=this.all('orders').filter(order=>order.order_no && !order.deleted_at && order.current_step!==SALESPERSON_DRAFT)
-      .map(order=>({order,date:financeOrderDate(order)})).filter(({date})=>date>='2026-11-05');
+  profitAnalysisOrders(today=beijingOrderDate()) {
+    const expressCutoff=addCalendarDays(today,-7);
+    const seaCutoff=addCalendarDays(today,-15);
+    const shippingCutoffs=new Map([
+      ['domestic_express',expressCutoff],['overseas_warehouse',expressCutoff],
+      ['domestic_sea',seaCutoff],['domestic_sea_port',seaCutoff]
+    ]);
+    const batchCutoffs=new Map();
+    for(const batch of this.all('order_shipments')){
+      const cutoff=shippingCutoffs.get(batch.shipping_mode);
+      if (cutoff && (!batchCutoffs.has(batch.order_id) || cutoff<batchCutoffs.get(batch.order_id))) {
+        batchCutoffs.set(batch.order_id,cutoff);
+      }
+    }
+    const orders=this.all('orders').filter(order=>order.order_no && !order.deleted_at &&
+      ![SALESPERSON_DRAFT,SALES_SUPPLEMENT].includes(order.current_step))
+      .map(order=>({order,date:financeOrderDate(order)})).filter(({order,date})=>{
+        const cutoff=batchCutoffs.get(order.id) || shippingCutoffs.get(order.shipping_mode);
+        return cutoff && date>='2026-11-05' && date<=cutoff;
+      });
     orders.sort((a,b)=>b.date.localeCompare(a.date) || String(b.order.created_at||'').localeCompare(String(a.order.created_at||'')) ||
       a.order.id.localeCompare(b.order.id));
     return orders.map(({order,date})=>{
       const total_cost=this.orderFinanceTotalCost(order);
       return {
         id:order.id,order_no:order.order_no,product_name:order.product_name||'',order_date:date,
+        factory_order_no:order.factory_order_no||'',quantity:order.quantity??null,customer_info:order.customer_info||'',
         total_cost,freight_cost:present(order.freight_cost)?order.freight_cost:null,
         profit_rate:this.orderProfitRate(order,total_cost)
       };

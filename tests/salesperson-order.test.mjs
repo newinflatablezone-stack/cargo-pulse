@@ -117,21 +117,36 @@ test('supervisor profit uses complete product costs without adding the old order
   assert.equal(read().costs.product_cost,'75');
 });
 
-test('supervisor profit analysis lists orders from November 5 with independent cost and freight', t => {
+test('supervisor profit analysis filters by shipping window, claim status and November 5 cutoff', t => {
   const {store,supervisor,business,follower}=fixture(t);
-  const base={current_step:'production',product_name:'滑梯',order_total_usd:'100',freight_cost:'0',blower:'不包风机'};
+  const base={current_step:'production',product_name:'滑梯',order_total_usd:'100',freight_cost:'0',blower:'不包风机',shipping_mode:'domestic_express'};
   store.put('orders',{...base,id:'before',order_no:'PRIOR',order_date:'2026-11-04'});
   store.put('orders',{...base,id:'on',order_no:'ON',order_date:'2026-11-05'});
   store.put('orders',{...base,id:'new',order_no:'NEW',order_date:'2026-11-06',freight_cost:null});
   store.put('orders',{...base,id:'draft',order_no:'DRAFT',order_date:'2026-11-07',current_step:'salesperson_draft'});
   store.put('orders',{...base,id:'trash',order_no:'TRASH',order_date:'2026-11-07',deleted_at:'2026-11-08'});
+  store.put('orders',{...base,id:'express-seven',order_no:'EXP-7',order_date:'2026-12-07'});
+  store.put('orders',{...base,id:'express-six',order_no:'EXP-6',order_date:'2026-12-08'});
+  store.put('orders',{...base,id:'warehouse-seven',order_no:'WH-7',order_date:'2026-12-07',shipping_mode:'overseas_warehouse'});
+  store.put('orders',{...base,id:'warehouse-six',order_no:'WH-6',order_date:'2026-12-08',shipping_mode:'overseas_warehouse'});
+  store.put('orders',{...base,id:'sea-fifteen',order_no:'SEA-15',order_date:'2026-11-29',shipping_mode:'domestic_sea'});
+  store.put('orders',{...base,id:'sea-fourteen',order_no:'SEA-14',order_date:'2026-11-30',shipping_mode:'domestic_sea_port'});
+  store.put('orders',{...base,id:'port-fifteen',order_no:'PORT-15',order_date:'2026-11-29',shipping_mode:'domestic_sea_port'});
+  store.put('orders',{...base,id:'unclaimed',order_no:'UNCLAIMED',order_date:'2026-11-10',current_step:'sales_supplement'});
+  store.put('orders',{...base,id:'air',order_no:'AIR',order_date:'2026-11-10',shipping_mode:'air_freight'});
+  store.put('orders',{...base,id:'mixed',order_no:'MIXED',order_date:'2026-12-07',current_step:'batch_shipping'});
+  store.put('order_shipments',{order_id:'mixed',shipping_mode:'domestic_sea'});
   store.db.prepare('INSERT INTO finance_order_costs VALUES (?,?,?)').run('on','100',null);
-  const {orders}=store.orderFinancials(supervisor.id,{action:'profit_analysis'});
-  assert.deepEqual(orders,[
-    {id:'new',order_no:'NEW',product_name:'滑梯',order_date:'2026-11-06',total_cost:null,freight_cost:null,profit_rate:null},
-    {id:'on',order_no:'ON',product_name:'滑梯',order_date:'2026-11-05',total_cost:'100',freight_cost:'0',profit_rate:100/650*0.95}
-  ]);
-  assert.equal(orders[1].profit_rate,store.orderFinancials(supervisor.id,{id:'on',action:'profit'}).profit_rate);
+  const orders=store.profitAnalysisOrders('2026-12-14');
+  assert.deepEqual(orders.map(row=>row.id),['express-seven','warehouse-seven','port-fifteen','sea-fifteen','new','on']);
+  const complete=orders.find(row=>row.id==='on');
+  const incomplete=orders.find(row=>row.id==='new');
+  assert.equal(complete.total_cost,'100');
+  assert.equal(complete.freight_cost,'0');
+  assert.equal(complete.profit_rate,store.orderFinancials(supervisor.id,{id:'on',action:'profit'}).profit_rate);
+  assert.equal(incomplete.total_cost,null);
+  assert.equal(incomplete.freight_cost,null);
+  assert.equal(incomplete.profit_rate,null);
   for(const actor of [business,follower]){
     assert.throws(()=>store.orderFinancials(actor.id,{action:'profit_analysis'}),{status:403});
   }

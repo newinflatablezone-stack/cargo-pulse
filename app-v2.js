@@ -887,7 +887,7 @@ async function openProfitAnalysis(pushRoute=true){
  page.className='profit-analysis-page';
  page.innerHTML=`<section class="profit-analysis">
    <div class="profit-analysis-header"><h1>利润分析</h1><button type="button" class="secondary" data-profit-close>← 返回订单中心</button></div>
-   <p role="status">正在读取订单…</p><div class="profit-analysis-results"></div>
+   <p role="status">正在读取订单…</p><div class="order-panel"><section class="orders profit-analysis-results"></section></div>
  </section>`;
  const results=page.querySelector('.profit-analysis-results');
  const status=page.querySelector('[role=status]');
@@ -907,11 +907,17 @@ async function openProfitAnalysis(pushRoute=true){
    if(snapshot===lastSnapshot)return;
    lastSnapshot=snapshot;
    status.textContent=rows.length?'共 '+rows.length+' 笔订单':'没有符合条件的订单。';
-   results.innerHTML=rows.length?`<table><thead><tr><th scope="col">订单标题</th><th scope="col">财务成本</th><th scope="col">跟单运费</th><th scope="col">利润率</th></tr></thead><tbody>
-    ${rows.map(row=>`<tr><th scope="row"><button type="button" data-profit-order="${esc(row.id)}">${esc(row.product_name||row.order_no)}</button>
-     <small>${esc(row.order_no)} · ${esc(row.order_date)}</small></th><td data-label="财务成本">${amount(row.total_cost)}</td>
-     <td data-label="跟单运费">${amount(row.freight_cost)}</td><td data-label="利润率">${orderProfitContent(row.profit_rate)}</td></tr>`).join('')}
-   </tbody></table>`:'';
+   results.innerHTML=rows.map(row=>`<article class="order-card profit-order-card">
+    <div class="card-top"><span class="order-no">${esc(row.order_no)}</span>
+      ${row.factory_order_no?`<small class="factory-order-number">工厂单号 ${esc(row.factory_order_no)}</small>`:''}</div>
+    <div class="card-main"><div class="product-summary"><div class="product-copy">
+      <h3><button type="button" data-profit-order="${esc(row.id)}">${esc(row.product_name||row.order_no)}</button>${row.quantity!=null?` <small>× ${esc(row.quantity)}</small>`:''}</h3>
+      <p>${esc(row.customer_info||row.order_date)}</p>
+    </div></div></div>
+    <footer><span><small>财务成本</small>${amount(row.total_cost)}</span>
+      <span><small>跟单运费</small>${amount(row.freight_cost)}</span>
+      <span><small>利润率</small>${orderProfitContent(row.profit_rate)}</span></footer>
+   </article>`).join('');
   }catch(error){
    if(!isOpen()||background)return;
    status.textContent=error.message||'订单读取失败。';

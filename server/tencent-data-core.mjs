@@ -293,8 +293,11 @@ export function shopifyLineSummary(items) {
 }
 
 export function shopifyExtraCostLine(name) {
-  return /^(?:extra\s+(?:shipping\s+)?cost\b|(?:extra|additional)\s+(?:shipping|freight)\s+(?:fee|charge|cost)\b)/i
-    .test(String(name || '').normalize('NFKC').trim());
+  const title = String(name || '').normalize('NFKC').trim();
+  return /^(?:extra\s+(?:shipping\s+)?cost|(?:extra|additional)\s+(?:shipping|freight)\s+(?:fee|charge|cost))\b/i.test(title) ||
+    /^(?:(?:remaining\s+)?balance\s+(?:payment|due)|different\s+price\s+for|price\s+difference)\b/i.test(title) ||
+    /^(?:(?:cost|fee|charge)\s+for\s+(?:(?:\d+|a|an)\s+)?(?:custom\s+)?logos?|(?:custom\s+)?logo\s+(?:fee|charge|cost))\b/i.test(title) ||
+    /^(?:尾款|补差价|补运费|标志制作费|logo\s*(?:费|费用))/i.test(title);
 }
 
 function onlyShopifyExtraCosts(row) {

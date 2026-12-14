@@ -159,7 +159,8 @@ test('the sync skips full refunds, archives existing Shopify orders, and keeps p
     currentTotalPriceSet: { shopMoney:{amount:'130.00',currencyCode:'USD'} },
     netPaymentSet: { shopMoney:{amount:'670.00',currencyCode:'CNY'}, presentmentMoney:{amount:'100.00',currencyCode:'USD'} },
     lineItems: { nodes: [fee, { name: '产品 with no extra cost', quantity: 2 }], pageInfo: { hasNextPage: false } } };
-  const feeOnly = { ...current, id:base+'9089', name:'#9089', lineItems:{nodes:[fee],pageInfo:{hasNextPage:false}} };
+  const feeOnly = { ...current, id:base+'9089', name:'#9089',
+    lineItems:{nodes:[fee,{name:'Balance payment for 12 bubbles by sea shipping',quantity:1}],pageInfo:{hasNextPage:false}} };
   const freshFull = { id: base + '9052', name: '#9052', requiresShipping: true, displayFinancialStatus: 'REFUNDED', createdAt: SHOPIFY_IMPORT_START };
   const legacy = { id: base + '9040', displayFinancialStatus: 'REFUNDED' };
   const historical = { id: base + '9030', displayFinancialStatus: 'PAID',
@@ -256,18 +257,29 @@ test('existing unclaimed Shopify fee orders go to the recycle bin without changi
   const {store}=fixture(t);
   const fee={product_name:'Extra Cost for this obstacle course to ship by express',quantity:1};
   const saved={id:'extra',order_no:'#9089',shopify_order_id:'gid://shopify/Order/9089',current_step:'sales_supplement',products:[fee]};
+  const balance={id:'balance',order_no:'#9024',shopify_order_id:'gid://shopify/Order/9024',current_step:'sales_supplement',
+    product_name:'Balance payment for 12 bubbles by sea shipping'};
   store.put('orders',saved);
+  store.put('orders',balance);
   store.put('orders',{...saved,id:'placed',order_no:'#9090',shopify_order_id:'gid://shopify/Order/9090',current_step:'production'});
   store.put('orders',{...saved,id:'mixed',order_no:'#9091',shopify_order_id:'gid://shopify/Order/9091',products:[fee,{product_name:'Inflatable Arch',quantity:1}]});
   store.put('shopify_order_intake',{id:saved.shopify_order_id,order_no:saved.order_no,product_name:fee.product_name});
-  assert.equal(store.archiveUnclaimedShopifyExtraCosts(),1);
+  assert.equal(store.archiveUnclaimedShopifyExtraCosts(),2);
   const rows=Object.fromEntries(store.all('orders').map(row=>[row.id,row]));
   assert.ok(rows.extra.deleted_at);
+  assert.ok(rows.balance.deleted_at);
   assert.equal(rows.placed.deleted_at,undefined);
   assert.equal(rows.mixed.deleted_at,undefined);
   assert.ok(store.all('shopify_order_intake')[0].submitted_at);
   assert.equal(store.archiveUnclaimedShopifyExtraCosts(),0);
   assert.equal(store.importShopifyOrder({...saved,id:'gid://shopify/Order/9092',order_no:'#9092'}),null);
+  for (const name of ['Cost for 2 logos','Different price for a bigger size inflatable water slide',
+    'Balance Payment for 36ftx36ft inflatable green house tent with air blower by sea','补运费']) {
+    assert.equal(shopifyExtraCostLine(name),true,name);
+  }
+  for (const name of ['Inflatable bounce house with logo','Balance beam gymnastics mat','Custom logo inflatable arch']) {
+    assert.equal(shopifyExtraCostLine(name),false,name);
+  }
 });
 
 test('order 9050 imports once into 待业务员认领下单 and an existing later-stage order is left alone', t => {

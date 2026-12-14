@@ -220,6 +220,9 @@ test('周报 stays in the first header paint for the supervisor and a cached sal
   assert.match(app, /localStorage\.getItem\(key\)==='1'/);
   const open = app.slice(app.indexOf('async function openWeeklyReport'), app.indexOf('async function uploadShopifyProductImage'));
   assert.ok(open.indexOf('await (refreshInFlight||homeBoot)') < open.indexOf('canOpenWeeklyReport'));
+  assert.match(open, /if\(pushRoute\)history\.pushState\(\{\},'',location\.pathname\+'\?weekly-report=1'\)/);
+  assert.match(open, /onClose\(\)\{history\.pushState\(\{\},'',location\.pathname\);render\(\)/);
+  assert.doesNotMatch(open, /location\.(?:assign|reload)\(/);
   assert.match(app, /weekly-report\.js\?v=20261123-1/);
 });
 

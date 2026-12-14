@@ -1418,7 +1418,7 @@ export class TencentDataStore {
       const total_cost=this.orderFinanceTotalCost(order);
       return {
         id:order.id,order_no:order.order_no,product_name:order.product_name||'',order_date:date,
-        factory_order_no:order.factory_order_no||'',quantity:order.quantity??null,customer_info:order.customer_info||'',
+        quantity:order.quantity??null,
         total_cost,freight_cost:present(order.freight_cost)?order.freight_cost:null,
         profit_rate:this.orderProfitRate(order,total_cost)
       };

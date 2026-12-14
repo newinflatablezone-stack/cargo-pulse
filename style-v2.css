@@ -1317,7 +1317,7 @@ header nav{margin-left:auto}
 .profit-analysis-header h1{margin:0;color:#174438}
 .profit-analysis [role=status]{color:#516960}
 .profit-analysis .order-panel:has(.profit-analysis-results:empty){display:none}
-.profit-analysis-results [data-profit-order]{padding:0;border:0;background:transparent;color:inherit;font-weight:inherit;text-align:left;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.profit-analysis-results [data-profit-order]{padding:0;border:0;background:transparent;color:inherit;font-weight:inherit;text-align:left;cursor:pointer}
 .profit-order-card footer{grid-template-columns:repeat(3,minmax(0,1fr));font-variant-numeric:tabular-nums}
 @media(min-width:801px){
   .orders .profit-order-card{grid-template-columns:86px minmax(0,1fr) minmax(280px,0.8fr)}

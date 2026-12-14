@@ -908,11 +908,9 @@ async function openProfitAnalysis(pushRoute=true){
    lastSnapshot=snapshot;
    status.textContent=rows.length?'共 '+rows.length+' 笔订单':'没有符合条件的订单。';
    results.innerHTML=rows.map(row=>`<article class="order-card profit-order-card">
-    <div class="card-top"><span class="order-no">${esc(row.order_no)}</span>
-      ${row.factory_order_no?`<small class="factory-order-number">工厂单号 ${esc(row.factory_order_no)}</small>`:''}</div>
+    <div class="card-top"><span class="order-no">${esc(row.order_no)}</span></div>
     <div class="card-main"><div class="product-summary"><div class="product-copy">
       <h3><button type="button" data-profit-order="${esc(row.id)}">${esc(row.product_name||row.order_no)}</button>${row.quantity!=null?` <small>× ${esc(row.quantity)}</small>`:''}</h3>
-      <p>${esc(row.customer_info||row.order_date)}</p>
     </div></div></div>
     <footer><span><small>财务成本</small>${amount(row.total_cost)}</span>
       <span><small>跟单运费</small>${amount(row.freight_cost)}</span>

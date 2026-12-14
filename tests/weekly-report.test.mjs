@@ -369,6 +369,13 @@ test('missing weeks can be filled across months and a saved previous week displa
   assert.doesNotMatch(saved, /name="inquiries" data-week="2026-12-24"/);
   const gap = renderWeeklyReport({...settings,reports:[{...report,week_start:'2026-12-10',week_end:'2026-12-16'}]});
   assert.match(gap, /name="inquiries" data-week="2026-12-17"[^>]*value=""/);
+  const rayna = renderWeeklyReport({access:'submit', today:'2026-12-14', viewerId:'rayna',
+    reports:[{id:'rayna:2026-11-26',user_id:'rayna',salesperson_name:'Rayna',
+      week_start:'2026-11-26',week_end:'2026-12-02',inquiries:'17'}]});
+  assert.match(rayna, /2026-12-03 至 2026-12-09/);
+  assert.match(rayna, /name="inquiries" data-week="2026-12-03"[^>]*value=""/);
+  assert.match(rayna, /data-week="2026-12-03" data-body="">保存补填</);
+  assert.match(rayna, /data-metric="inquiries" data-week="2026-11-26" data-raw="17">17</);
 });
 
 test('the spreadsheet keeps other months separate and uses 合计 when the people are not exactly the three', () => {

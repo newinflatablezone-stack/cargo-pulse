@@ -342,7 +342,8 @@ function personBlock(name, rows, weeks, own) {
   const saveRow = editableWeeks.size ? `<tr class="sheet-save"><th></th>${weeks.map(week => {
     if (!editableWeeks.has(week.week_start)) return '<td></td>';
     const body = String(findSheetRow(rows, name, week.week_start, own.viewerId)?.body || '');
-    return `<td><button type="button" class="weekly-report-save" data-week="${escapeHtml(week.week_start)}" data-body="${escapeHtml(body)}">保存</button><p class="weekly-report-error" data-week="${escapeHtml(week.week_start)}" role="alert"></p></td>`;
+    const label = week.week_start < own.current.week_start ? '保存补填' : '保存';
+    return `<td><button type="button" class="weekly-report-save" data-week="${escapeHtml(week.week_start)}" data-body="${escapeHtml(body)}">${label}</button><p class="weekly-report-error" data-week="${escapeHtml(week.week_start)}" role="alert"></p></td>`;
   }).join('')}<td></td></tr>` : '';
   return `<tbody class="sheet-person"${own ? ' data-own="true"' : ''} data-person="${escapeHtml(name)}">${head}${metrics}${noteRow}${saveRow}</tbody>`;
 }

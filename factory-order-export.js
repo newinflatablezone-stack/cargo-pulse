@@ -1,5 +1,5 @@
 export const FACTORY_EXPORT_COLUMNS = Object.freeze([
-  '工厂单号', '下单日期', '产品名称', '产品图片', '尺寸', '数量', '下单要求', '交货日期', '图片URL'
+  '工厂单号', '下单日期', '产品名称', '产品图片', '尺寸', '数量', '下单要求', '交货日期', '图片URL', '做工'
 ]);
 
 export const FACTORY_EXPORT_EXCLUDED_STEPS = Object.freeze([
@@ -74,7 +74,8 @@ export function factoryExportRows(order) {
     尺寸: String(order.size ?? '').trim(),
     数量: exportQuantity(order.quantity),
     下单要求: String(order.requirements ?? '').trim(),
-    交货日期: ''
+    交货日期: '',
+    做工: String(order.workmanship || '')
   }];
 }
 
@@ -211,7 +212,7 @@ export async function buildFactoryOrderWorkbook(orders, imagesByOrderId = new Ma
   const views = [{ state: 'frozen', ySplit: 1 }];
   const sheet = workbook.addWorksheet(FACTORY_EXPORT_SHEET, { views });
   const detail = workbook.addWorksheet(FACTORY_IMAGE_SHEET, { views });
-  const columnWidths = [12, 14, 28, 46, 16, 10, 36, 14, 48];
+  const columnWidths = [12, 14, 28, 46, 16, 10, 36, 14, 48, 18];
   const imageColumn = FACTORY_EXPORT_COLUMNS.indexOf('产品图片') + 1;
   const urlColumn = FACTORY_EXPORT_COLUMNS.indexOf('图片URL') + 1;
   const imageWidth = columnWidths[imageColumn - 1];

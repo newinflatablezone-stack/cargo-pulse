@@ -143,6 +143,7 @@ const BUILTIN_FOLLOWER_FACTORIES = new Set(['库存', '海外仓']);
 const SALESPERSON_DRAFT = 'salesperson_draft';
 const draftImageOwner = path => /\/product-image-draft-([A-Za-z0-9-]+?)--/.exec(String(path || ''))?.[1];
 const SALESPERSON_NAMES = ['Ella', 'Sherry', 'Demi', 'Rayna'];
+const WORKMANSHIP = new Set(['车缝','高温','待工厂确认']);
 const SALES_SHIPPING = new Set(['domestic_sea', 'domestic_express', 'other']);
 const ORDER_SHIPPING_MODES = new Set(['domestic_sea', 'domestic_express', 'domestic_sea_port', 'air_freight', 'overseas_warehouse']);
 const present = value => Array.isArray(value) ? value.length > 0 : typeof value === 'number' ? Number.isFinite(value) : value != null && String(value).trim() !== '';
@@ -1603,6 +1604,7 @@ export class TencentDataStore {
   }
 
   readOrderProducts(order, input, fail, { userId, draft = false } = {}) {
+    const required = [SALESPERSON_DRAFT, SALES_SUPPLEMENT].includes(order.current_step) || order.products?.some(p=>p.workmanship) || Boolean(order.workmanship);
     if (input.products == null) {
       if (order.products?.length) fail('请提交每一行产品明细');
       return null;
@@ -1621,8 +1623,10 @@ export class TencentDataStore {
       const imageUrls = httpsUrls(item.image_urls || []);
       const paths = item.image_paths || [];
       if (!imageUrls || !Array.isArray(paths) || paths.length > 100 || paths.some(path => !uploads.has(path))) fail('第 '+(index+1)+' 行图片无效');
+      const workmanship = value('workmanship');
+      if (workmanship && !WORKMANSHIP.has(workmanship)) fail('第 '+(index+1)+' 行做工无效');
       if (draft) {
-        return { product_name:name, size, quantity:String(item.quantity ?? ''), requirements, blower,
+        return { ...(workmanship ? {workmanship} : {}), product_name:name, size, quantity:String(item.quantity ?? ''), requirements, blower,
           image_urls:imageUrls, image_paths:[...new Set(paths)] };
       }
       if (productNameReminder(name)) fail('第 '+(index+1)+' 行：'+PRODUCT_NAME_RULE);
@@ -1630,7 +1634,8 @@ export class TencentDataStore {
         fail('请补齐第 '+(index+1)+' 行的尺寸、数量、下单要求和风机／气泵');
       }
       if (!imported && !imageUrls.length && !paths.length) fail('请为第 '+(index+1)+' 行添加产品图片');
-      return {product_name:name,size,quantity,requirements,blower,image_urls:imageUrls,image_paths:[...new Set(paths)]};
+      if (required && !workmanship) fail('请选择第 '+(index+1)+' 行的做工');
+      return {...(workmanship ? {workmanship} : {}),product_name:name,size,quantity,requirements,blower,image_urls:imageUrls,image_paths:[...new Set(paths)]};
     });
   }
 
@@ -2128,12 +2133,14 @@ export class TencentDataStore {
     }
     if (this.all('orders').some(row => row.id !== order.id && orderNumberKey(row.order_no) === orderNumberKey(orderNo))) fail('订单号已存在', 409);
     const order_total_usd = requiredOrderAmount(input.order_total_usd, '订单总金额（美元）');
+    if (!products && !WORKMANSHIP.has(input.workmanship)) fail('请选择做工');
     const owners = this.businessOwnersForName(businessName);
     const timestamp = now();
     const next = {
       ...order,
       order_no: orderNo,
       order_total_usd,
+      ...(!products ? {workmanship:input.workmanship} : {}),
       product_name: product,
       quantity,
       size: value('size'),
@@ -2246,6 +2253,7 @@ export class TencentDataStore {
     }
     if (this.all('orders').some(row => row.id !== order.id && orderNumberKey(row.order_no) === orderNumberKey(orderNo))) fail('订单号已存在', 409);
     const order_total_usd = requiredOrderAmount(Object.hasOwn(input, 'order_total_usd') ? input.order_total_usd : order.order_total_usd, '订单总金额（美元）');
+    if (!products && !WORKMANSHIP.has(input.workmanship)) fail('请选择做工');
     const owners = this.businessOwnersForName(businessName);
     const timestamp = now();
     this.db.exec('begin immediate');
@@ -2254,6 +2262,7 @@ export class TencentDataStore {
         ...order,
         order_no: orderNo,
         order_total_usd,
+        ...(!products ? {workmanship:input.workmanship} : {}),
         product_name: product,
         shopify_product_name: importedName,
         quantity,

@@ -450,10 +450,10 @@ test('salesperson 下单 then merchandiser 创建订单 follows the normal order
     id: 'gid://shopify/Order/9053', order_no: '#9053', order_date: '2026-11-22', product_name: 'Arch', quantity: 2,
     image_urls: ['https://cdn.shopify.com/a.jpg'], customer_info: 'Ada', shipping_mode: 'domestic_express', blower: '气泵'
   });
-  assert.throws(() => store.shopifyHandoff(follower.id, { action: 'place', order_total_usd:'100', id: imported.id, ...placeFields }), error => error.status === 403);
-  assert.throws(() => store.shopifyHandoff(business.id, { action: 'place', order_total_usd:'100', id: imported.id, ...placeFields, abnormal_note: '' }), error => error.status === 400);
+  assert.throws(() => store.shopifyHandoff(follower.id, { action: 'place', workmanship:'车缝', order_total_usd:'100', id: imported.id, ...placeFields }), error => error.status === 403);
+  assert.throws(() => store.shopifyHandoff(business.id, { action: 'place', workmanship:'车缝', order_total_usd:'100', id: imported.id, ...placeFields, abnormal_note: '' }), error => error.status === 400);
   assert.equal(store.all('orders').find(row => row.id === imported.id).current_step, 'sales_supplement');
-  store.shopifyHandoff(business.id, { action: 'place', order_total_usd:'100', id: imported.id, ...placeFields });
+  store.shopifyHandoff(business.id, { action: 'place', workmanship:'车缝', order_total_usd:'100', id: imported.id, ...placeFields });
   const placed = store.all('orders').find(row => row.id === imported.id);
   assert.equal(placed.current_step, 'follower_create');
   assert.equal(placed.business_id, other.id);
@@ -511,11 +511,11 @@ test('salesperson can add a product image without pasting a URL, and old blower 
   const url = new URL('http://local/rest/v1/order_images');
   store.mutate('order_images', 'POST', url, { order_id: order.id, object_path: path, file_name: '产品图片' }, business.id);
   assert.throws(() => store.mutate('order_images', 'POST', url, { order_id: order.id, object_path: order.id + '/delivery-proof-photo.jpg', file_name: '签收证明' }, business.id), error => error.status === 403);
-  const placed = store.shopifyHandoff(business.id, { action: 'place', order_total_usd:'100', id: order.id, order_no: '#9088', product_name: '照片', quantity: 1, business_name: 'Demi', shipping_mode: 'other', blower: '不包气泵', customer_info: 'Ada\n1 Main St, Austin, TX 78701\nada@example.com\n+1 5551234567', abnormal_note: '备注' });
+  const placed = store.shopifyHandoff(business.id, { action: 'place', workmanship:'车缝', order_total_usd:'100', id: order.id, order_no: '#9088', product_name: '照片', quantity: 1, business_name: 'Demi', shipping_mode: 'other', blower: '不包气泵', customer_info: 'Ada\n1 Main St, Austin, TX 78701\nada@example.com\n+1 5551234567', abnormal_note: '备注' });
   assert.equal(store.all('orders').find(row => row.id === placed.id).blower, '不包气泵');
   const legacy = store.importShopifyOrder({ id: 'gid://shopify/Order/old', order_no: '#9089', product_name: 'Old', quantity: 1, image_urls: ['https://cdn.shopify.com/old.jpg'], blower: '风机' });
   assert.equal(legacy.blower, '包风机');
-  store.shopifyHandoff(business.id, { action: 'place', order_total_usd:'100', id: legacy.id, order_no: '#9089', product_name: '旧品', quantity: 1, business_name: 'Demi', shipping_mode: 'domestic_sea', blower: '气泵', customer_info: 'Ada\n1 Main St, Austin, TX 78701\nada@example.com\n+1 5551234567', abnormal_note: '备注', image_urls: 'https://cdn.shopify.com/old.jpg' });
+  store.shopifyHandoff(business.id, { action: 'place', workmanship:'车缝', order_total_usd:'100', id: legacy.id, order_no: '#9089', product_name: '旧品', quantity: 1, business_name: 'Demi', shipping_mode: 'domestic_sea', blower: '气泵', customer_info: 'Ada\n1 Main St, Austin, TX 78701\nada@example.com\n+1 5551234567', abnormal_note: '备注', image_urls: 'https://cdn.shopify.com/old.jpg' });
   assert.equal(store.all('orders').find(row => row.id === legacy.id).blower, '包气泵');
 });
 
@@ -559,11 +559,12 @@ test('Shopify product lines require complete Chinese product details and retain 
   assert.deepEqual(imported.products.map(row=>row.image_urls),[[first],[second]]);
   const place=products=>store.shopifyHandoff(business.id,{action: 'place', order_total_usd:'100',id:imported.id,business_name:'Demi',products});
   assert.throws(()=>place(imported.products),/请补齐/);
-  const filled={product_name:'城堡',quantity:2,size:'3 米',requirements:'红色',blower:'包风机',image_urls:[]};
-  for (const key of ['size','quantity','requirements','blower']) {
+  const filled={workmanship:'待工厂确认',product_name:'城堡',quantity:2,size:'3 米',requirements:'红色',blower:'包风机',image_urls:[]};
+  for (const key of ['size','quantity','requirements','blower','workmanship']) {
     assert.throws(()=>place([filled,{...filled,[key]:''}]),/第 2 行/);
   }
   assert.throws(()=>place([filled,{...filled,product_name:'Inflatable Arch'}]),/产品名称须含中文/);
+  assert.throws(()=>place([filled,{...filled,workmanship:'其他'}]),/做工无效/);
   place([filled,{...filled,product_name:'拱门 Inflatable Arch',quantity:1,image_urls:[second]}]);
   let order=store.all('orders').find(row=>row.id===imported.id);
   assert.equal(order.products[1].quantity,1);

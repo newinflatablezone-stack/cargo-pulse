@@ -1,5 +1,6 @@
 import {productNameReminder} from './product-name.mjs';
 
+const workmanshipChoices = ['车缝','高温','待工厂确认'];
 const pumps = ['包风机','包气泵','不包风机','不包气泵'];
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({
   '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
@@ -9,14 +10,14 @@ export function orderProducts(order) {
   if (Array.isArray(order?.products) && order.products.length) return order.products;
   return [{
     product_name:order?.product_name, size:order?.size, quantity:order?.quantity,
-    requirements:order?.requirements, blower:order?.blower,
+    requirements:order?.requirements, blower:order?.blower, workmanship:order?.workmanship,
     image_urls:order?.shopify_image_urls || [], image_paths:[]
   }];
 }
 
 export function productRowsHtml(order) {
-  if (!Array.isArray(order?.products) || !order.products.length) return '';
-  return '<section class="order-product-list"><h3>产品明细</h3>'+order.products.map((item,index)=>productRowHtml(item,index)).join('')+'</section>';
+  if (!order?.products?.length && !order?.workmanship) return '';
+  return '<section class="order-product-list"><h3>产品明细</h3>'+orderProducts(order).map((item,index)=>productRowHtml(item,index)).join('')+'</section>';
 }
 
 export function productRowHtml(item,index,{showSupplierAndEquipment=true}={}) {
@@ -26,6 +27,7 @@ export function productRowHtml(item,index,{showSupplierAndEquipment=true}={}) {
       <dl><div><dt>尺寸</dt><dd>${escape(item.size || '—')}</dd></div>
       <div><dt>数量</dt><dd>${escape(item.quantity ?? '—')}</dd></div>
       ${showSupplierAndEquipment?`<div><dt>风机／气泵</dt><dd>${escape(item.blower || '—')}</dd></div>`:''}
+      ${item.workmanship?'<div><dt>做工</dt><dd>'+escape(item.workmanship)+'</dd></div>':''}
       <div><dt>下单要求</dt><dd>${escape(item.requirements || '—')}</dd></div>
       ${showSupplierAndEquipment&&item.factory_name?'<div><dt>工厂</dt><dd>'+escape(item.factory_name)+'</dd></div>':''}</dl>
       <div class="q-shopify-images" data-order-product-images="${index}">${(item.image_urls||[]).filter(url=>typeof url==='string'&&url.startsWith('https://')).map(url=>`<img src="${escape(url)}" width="84" loading="lazy" referrerpolicy="no-referrer" alt="产品图片">`).join('')}</div>
@@ -33,6 +35,7 @@ export function productRowHtml(item,index,{showSupplierAndEquipment=true}={}) {
 }
 
 export function mountOrderProductEditor(form, order, {upload, listUploads, sign}) {
+  const requireWorkmanship = form.id !== 'salespersonSupplementForm' || order?.products?.some(item=>item.workmanship) || Boolean(order?.workmanship);
   const optional = Boolean(order?.shopify_order_id);
   for (const name of ['product_name','quantity','size','blower','abnormal_note']) form.elements[name]?.closest('label')?.remove();
   form.querySelector('.shopify-product-images')?.remove();
@@ -61,6 +64,7 @@ export function mountOrderProductEditor(form, order, {upload, listUploads, sign}
       <label>尺寸 *<input data-field="size" required></label>
       <label>数量 *<input data-field="quantity" type="number" min="1" required></label>
       <label>风机／气泵 *<select data-field="blower" required><option value="">请选择</option>${pumps.map(value=>`<option>${value}</option>`).join('')}</select></label>
+      <label>做工${requireWorkmanship?' *':''}<select data-field="workmanship" ${requireWorkmanship?'required':''}><option value="">请选择</option>${workmanshipChoices.map(value=>`<option>${value}</option>`).join('')}</select></label>
       <label class="wide">下单要求 *<textarea data-field="requirements" required></textarea></label>
       </div><button type="button" class="secondary" data-remove-product>删除产品</button>`;
     const fields=[...node.querySelectorAll('[data-field]')];
@@ -143,6 +147,7 @@ export function mountOrderProductEditor(form, order, {upload, listUploads, sign}
         if(!values.size || !values.requirements || !values.blower || !Number.isSafeInteger(Number(values.quantity)) || Number(values.quantity)<1) {
           throw Error('请补齐第 '+(index+1)+' 行的尺寸、数量、下单要求和风机／气泵');
         }
+        if(requireWorkmanship && !workmanshipChoices.includes(values.workmanship))throw Error('请选择第 '+(index+1)+' 行的做工');
         if(!optional && !images.length)throw Error('请为第 '+(index+1)+' 行添加产品图片');
       }
       return {values,images:[...images]};

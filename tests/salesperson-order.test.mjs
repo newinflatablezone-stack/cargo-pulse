@@ -21,7 +21,7 @@ function fixture(t) {
 function fields(extra = {}) {
   return {
     product_name: '城堡', quantity: 2, size: '3 x 2 m', business_name: 'Demi',
-    shipping_mode: 'domestic_sea', blower: '包风机', customer_info: 'Ada\n1 Main St, Austin, TX 78701\nada@example.com\n+1 5551234567', abnormal_note: '请加急',
+    workmanship:'车缝', shipping_mode: 'domestic_sea', blower: '包风机', customer_info: 'Ada\n1 Main St, Austin, TX 78701\nada@example.com\n+1 5551234567', abnormal_note: '请加急',
     ...extra
   };
 }
@@ -262,11 +262,12 @@ test('saved manual drafts keep incomplete lines and images private until formal 
   const path=`${id}/product-image-draft-${business.id}--sample.png`;
   store.put('order_images',{order_id:id,object_path:path});
   const partial={id,order_no:'DRAFT-1',business_name:'Demi',products:[
-    {product_name:'Incomplete Title',quantity:'2',image_paths:[path]}, {size:'3 米'}
+    {product_name:'Incomplete Title',quantity:'2',image_paths:[path]}, {size:'3 米',workmanship:'待工厂确认'}
   ]};
   const first=request('save_draft',partial);
   assert.deepEqual(request('save_draft',partial),first);
   assert.equal(request('list_drafts')[0].id,id);
+  assert.equal(request('get_draft',{id}).draft.products[1].workmanship,'待工厂确认');
   assert.equal(request('get_draft',{id}).draft.products[1].size,'3 米');
   assert.deepEqual(request('get_draft',{id}).draft.products[0].image_paths,[path]);
   assert.equal(store.all('order_events').some(row=>row.order_id===id),false);
@@ -384,7 +385,7 @@ test('a salesperson 新建下单 lands in 待跟单创建订单 for everyone, wi
   assert.equal(manual.order_date, '2026-11-22');
   assert.equal(manual.current_step, 'production');
   const shopify = store.importShopifyOrder({ id: 'gid://shopify/Order/9052', order_no: '#9052', product_name: 'Mat', quantity: 1, image_urls: ['https://cdn.shopify.com/9052.jpg'] });
-  store.shopifyHandoff(business.id, { action: 'place', order_total_usd:'100', id: shopify.id, order_no: '#9052', product_name: '垫子', quantity: 1, business_name: 'Demi', shipping_mode: 'other', blower: '包风机', customer_info: 'Ada\n1 Main St, Austin, TX 78701\nada@example.com\n+1 5551234567', abnormal_note: '备注' });
+  store.shopifyHandoff(business.id, { action: 'place', workmanship:'车缝', order_total_usd:'100', id: shopify.id, order_no: '#9052', product_name: '垫子', quantity: 1, business_name: 'Demi', shipping_mode: 'other', blower: '包风机', customer_info: 'Ada\n1 Main St, Austin, TX 78701\nada@example.com\n+1 5551234567', abnormal_note: '备注' });
   assert.equal(store.all('orders').find(row => row.id === shopify.id).order_no, '#9052');
 });
 
@@ -418,8 +419,8 @@ test('manual multi-product orders preserve line quantities, requirements and ind
   const photoA=id+'/product-image-a.jpg', photoB=id+'/product-image-b.jpg';
   for(const object_path of [photoA,photoB])store.put('order_images',{order_id:id,object_path});
   const products=[
-    {product_name:'城堡',quantity:2,size:'3 米',blower:'包风机',requirements:'红色',image_paths:[photoA]},
-    {product_name:'拱门 Arch',quantity:3,size:'5 米',blower:'不包气泵',requirements:'蓝色',image_paths:[photoB]}
+    {product_name:'城堡',quantity:2,size:'3 米',blower:'包风机',workmanship:'车缝',requirements:'红色',image_paths:[photoA]},
+    {product_name:'拱门 Arch',quantity:3,size:'5 米',blower:'不包气泵',workmanship:'高温',requirements:'蓝色',image_paths:[photoB]}
   ];
   const {abnormal_note: _note, ...common}=fields({order_no:'MULTI-1'});
   assert.throws(()=>store.salespersonOrder(business.id,{...common,action: 'place', order_total_usd:'100',id,products:[{...products[0],image_paths:['other/product-image.jpg']}]}),/图片无效/);
@@ -433,6 +434,7 @@ test('manual multi-product orders preserve line quantities, requirements and ind
   store.shopifyHandoff(supervisor.id,{action:'assign_factory',id,factory_name:'库存'});
   store.shopifyHandoff(follower.id,{...common,action:'create',id,factory_name:'库存',destination_country:'美国',current_step:'production'});
   const official=store.all('orders').find(order=>order.id===id);
+  assert.deepEqual(official.products.map(p=>p.workmanship),['车缝','高温']);
   assert.equal(official.quantity,5);
   assert.deepEqual(official.products,saved.products);
 });

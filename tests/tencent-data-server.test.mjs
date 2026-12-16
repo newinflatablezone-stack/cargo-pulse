@@ -50,7 +50,7 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
   store.put('orders',{id:'ship-split',order_no:'SHIP-SPLIT',order_date:'2026-12-01',current_step:'production',split_shipping:true,quantity:2,blower:'包气泵'});
   store.db.prepare("INSERT INTO records(table_name,record_id,data) VALUES ('orders',?,?)").run('backfill-factory-number',JSON.stringify({
     id:'backfill-factory-number',order_no:'BACKFILL-1',order_date:'2026-12-01',current_step:'production',
-    products:[{product_name:'测试城堡',quantity:2},{product_name:'测试帐篷',quantity:1}]
+    products:[{product_name:'测试城堡',quantity:2,workmanship:'高温'},{product_name:'测试帐篷',quantity:1,workmanship:'车缝'}]
   }));
   store.put('orders', {id:'shopify-pending-delete',order_no:'#TEST-DELETE',shopify_order_id:'gid://shopify/Order/12345',current_step:'sales_supplement'});
   store.put('orders', {id:'finance-order',order_no:'FIN-1',order_date:'2026-12-01',current_step:'production',customer_info:'private@example.com',
@@ -193,6 +193,7 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
     const factoryWorkbook=new ExcelJS.Workbook();
     await factoryWorkbook.xlsx.load(Buffer.from(await workbookResponse.arrayBuffer()));
     const factorySheet=factoryWorkbook.getWorksheet('工厂下单');
+    assert.deepEqual(['J1','J2','J3'].map(cell=>factorySheet.getCell(cell).value),['做工','高温','车缝']);
     assert.equal(factorySheet.getCell('A1').value,'工厂单号');
     assert.equal(factorySheet.getCell('A2').value,factoryNumber);
     assert.equal(factorySheet.getCell('A3').value,factoryNumber);

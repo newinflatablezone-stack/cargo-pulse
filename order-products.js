@@ -1,6 +1,44 @@
 import {productNameReminder} from './product-name.mjs';
 
-const workmanshipChoices = ['车缝','高温','待工厂确认'];
+const workmanshipChoices = ['车缝','高温','车缝+高温','待工厂确认'];
+
+// Submit the visible pressed button's literal value, never its position.
+export function mountWorkmanship(group,initial,required=true){
+  group.classList.add('workmanship-picker','wide');
+  group.setAttribute('role','group');
+  group.setAttribute('aria-label','做工');
+  group.innerHTML='<span>做工'+(required?' *':'')+'</span><div class="workmanship-options"></div>';
+  const options=group.querySelector('.workmanship-options');
+  const buttons=workmanshipChoices.map(value=>{
+    const button=document.createElement('button');
+    button.type='button';
+    button.value=value;
+    button.textContent=value;
+    button.setAttribute('aria-pressed',String(initial===value));
+    button.onclick=()=>{
+      if(button.getAttribute('aria-pressed')==='true')return;
+      for(const choice of buttons)choice.setAttribute('aria-pressed',String(choice===button));
+      group.dispatchEvent(new Event('change',{bubbles:true}));
+    };
+    options.append(button);
+    return button;
+  });
+  return ()=>group.querySelector('button[aria-pressed="true"]')?.value || '';
+}
+
+export function bindManualWorkmanship(form,initial){
+  const group=document.createElement('div');
+  form.elements.blower.closest('label').after(group);
+  const read=mountWorkmanship(group,initial);
+  form.addEventListener('submit',event=>{
+    if(read())return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    form.querySelector('.error').textContent='请选择做工';
+    group.querySelector('button').focus();
+  },true);
+  form.addEventListener('formdata',event=>event.formData.set('workmanship',read()));
+}
 const pumps = ['包风机','包气泵','不包风机','不包气泵'];
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({
   '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
@@ -64,7 +102,7 @@ export function mountOrderProductEditor(form, order, {upload, listUploads, sign}
       <label>尺寸 *<input data-field="size" required></label>
       <label>数量 *<input data-field="quantity" type="number" min="1" required></label>
       <label>风机／气泵 *<select data-field="blower" required><option value="">请选择</option>${pumps.map(value=>`<option>${value}</option>`).join('')}</select></label>
-      <label>做工${requireWorkmanship?' *':''}<select data-field="workmanship" ${requireWorkmanship?'required':''}><option value="">请选择</option>${workmanshipChoices.map(value=>`<option>${value}</option>`).join('')}</select></label>
+      <div data-workmanship></div>
       <label class="wide">下单要求 *<textarea data-field="requirements" required></textarea></label>
       </div><button type="button" class="secondary" data-remove-product>删除产品</button>`;
     const fields=[...node.querySelectorAll('[data-field]')];
@@ -84,7 +122,8 @@ export function mountOrderProductEditor(form, order, {upload, listUploads, sign}
     title.addEventListener('input',validateTitle);
     validateTitle();
     const gallery=node.querySelector('.q-shopify-images');
-    const row={node,fields,productId:item.product_id,images:[],addImage(image){
+    const readWorkmanship=mountWorkmanship(node.querySelector('[data-workmanship]'),item.workmanship,requireWorkmanship);
+    const row={node,fields,readWorkmanship,productId:item.product_id,images:[],addImage(image){
       this.images.push(image);
       const frame=document.createElement('span');
       frame.className='product-image-frame';
@@ -138,8 +177,9 @@ export function mountOrderProductEditor(form, order, {upload, listUploads, sign}
   form.readOrderProducts=async (orderId,{draft=false}={})=>{
     const loadError=await ready;
     if(loadError)throw loadError;
-    const products=rows.map(({fields,images,productId},index)=>{
+    const products=rows.map(({fields,images,productId,readWorkmanship},index)=>{
       const values=Object.fromEntries(fields.map(field=>[field.dataset.field,field.value.trim()]));
+      values.workmanship=readWorkmanship();
       if(order?.products?.some(item=>item.product_id))values.product_id=productId||null;
       if(!draft){
         const nameError=productNameReminder(values.product_name);
@@ -148,7 +188,11 @@ export function mountOrderProductEditor(form, order, {upload, listUploads, sign}
         if (!values.size || !values.requirements || !Number.isSafeInteger(Number(values.quantity)) || Number(values.quantity)<1) {
           throw Error('请补齐第 '+(index+1)+' 行的尺寸、数量和下单要求');
         }
-        if(requireWorkmanship && !workmanshipChoices.includes(values.workmanship))throw Error('请选择第 '+(index+1)+' 行的做工');
+        if(requireWorkmanship && !workmanshipChoices.includes(values.workmanship)){
+          const missing=rows[index].node.querySelector('[data-workmanship] button');
+          requestAnimationFrame(()=>missing.focus());
+          throw Error('请选择第 '+(index+1)+' 行的做工');
+        }
         if(!optional && !images.length)throw Error('请为第 '+(index+1)+' 行添加产品图片');
       }
       return {values,images:[...images]};

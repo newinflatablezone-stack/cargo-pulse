@@ -143,7 +143,7 @@ const BUILTIN_FOLLOWER_FACTORIES = new Set(['库存', '海外仓']);
 const SALESPERSON_DRAFT = 'salesperson_draft';
 const draftImageOwner = path => /\/product-image-draft-([A-Za-z0-9-]+?)--/.exec(String(path || ''))?.[1];
 const SALESPERSON_NAMES = ['Ella', 'Sherry', 'Demi', 'Rayna'];
-const WORKMANSHIP = new Set(['车缝','高温','待工厂确认']);
+const WORKMANSHIP = new Set(['车缝','高温','车缝+高温','待工厂确认']);
 const SALES_SHIPPING = new Set(['domestic_sea', 'domestic_express', 'other']);
 const ORDER_SHIPPING_MODES = new Set(['domestic_sea', 'domestic_express', 'domestic_sea_port', 'air_freight', 'overseas_warehouse']);
 const present = value => Array.isArray(value) ? value.length > 0 : typeof value === 'number' ? Number.isFinite(value) : value != null && String(value).trim() !== '';
@@ -2944,6 +2944,7 @@ export class TencentDataStore {
       const duplicate = this.all('orders').some(order => orderNumberKey(order.order_no) === orderNumberKey(fields.order_no));
       if (!String(fields.order_no || '').trim()) throw Object.assign(Error('请填写订单号'), { status: 400 });
       if (duplicate) throw Object.assign(Error('订单号已存在'), { status: 409 });
+      if (!WORKMANSHIP.has(fields.workmanship)) throw Object.assign(Error('请选择做工'), {status:400});
       const [order] = this.mutate('orders', 'POST', new URL('http://local/rest/v1/orders'), {
         ...fields, factory_name: names[0] || null, created_by: userId, current_step: step,
         step_started_at: timestamp, step_deadline: stock ? new Date(Date.parse(timestamp) + 86400000).toISOString() : null
@@ -3047,6 +3048,9 @@ export class TencentDataStore {
       if (table === 'orders') this.assertShopifyHandoffWritable(row, body);
       let next = { ...row, ...body };
       if (table === 'orders') {
+        if (Object.hasOwn(body,'workmanship') && (row.products?.length || !WORKMANSHIP.has(body.workmanship))) {
+          throw Object.assign(Error('请按产品选择有效的做工'),{status:400});
+        }
         if (Object.hasOwn(body,'products') && row.equipment_by_choice) throw Object.assign(Error('请通过业务员下单详情修改产品'),{status:400});
         if (Object.hasOwn(body,'blower') && body.blower!==row.blower) {
           if (row.products?.length) throw Object.assign(Error('请按产品修改风机／气泵'),{status:400});

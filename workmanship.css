@@ -1,0 +1,34 @@
+.workmanship-picker {
+  grid-column: 1 / -1;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.workmanship-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 126px), 1fr));
+  gap: 8px;
+  margin-top: 7px;
+}
+.workmanship-picker .workmanship-options button {
+  margin: 0;
+  min-height: 44px;
+  padding: 8px 4px;
+  border: 1px solid #b6cac4;
+  border-radius: 8px;
+  background: white;
+  color: #21473e;
+  font-size: 14px;
+  font-weight: 600;
+  touch-action: manipulation;
+}
+.workmanship-picker .workmanship-options button[aria-pressed="true"] {
+  background: #0e5949;
+  border-color: #0e5949;
+  color: white;
+}
+.workmanship-options button[aria-pressed="true"]::before { content: "✓ "; }
+.workmanship-options button:focus-visible { outline: 3px solid #bd7610; outline-offset: 2px; }
+@media (max-width: 600px) {
+  .workmanship-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

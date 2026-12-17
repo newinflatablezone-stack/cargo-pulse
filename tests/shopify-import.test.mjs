@@ -571,7 +571,7 @@ test('Shopify product lines require complete Chinese product details and retain 
   }
   assert.throws(()=>place([filled,{...filled,product_name:'Inflatable Arch'}]),/产品名称须含中文/);
   assert.throws(()=>place([filled,{...filled,workmanship:'其他'}]),/做工无效/);
-  place([filled,{...filled,product_name:'拱门 Inflatable Arch',quantity:1,blower:imported.products[1].blower,image_urls:[second]}]);
+  place([filled,{...filled,product_name:'拱门 Inflatable Arch',workmanship:'车缝+高温',quantity:1,blower:imported.products[1].blower,image_urls:[second]}]);
   let order=store.all('orders').find(row=>row.id===imported.id);
   assert.equal(order.products[1].quantity,1);
   assert.equal(order.products[1].product_name,'拱门 Inflatable Arch');
@@ -582,4 +582,5 @@ test('Shopify product lines require complete Chinese product details and retain 
   order=store.all('orders').find(row=>row.id===imported.id);
   assert.deepEqual(order.products.map(row=>row.image_urls),[[first],[]]);
   assert.deepEqual(order.products.map(row=>row.blower),['包风机','不包气泵']);
+  assert.deepEqual(order.products.map(row=>row.workmanship),['待工厂确认','车缝+高温']);
 });

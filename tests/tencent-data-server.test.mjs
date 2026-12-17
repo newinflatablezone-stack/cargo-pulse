@@ -50,7 +50,7 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
   store.put('orders',{id:'ship-split',order_no:'SHIP-SPLIT',order_date:'2026-12-01',current_step:'production',split_shipping:true,quantity:2,blower:'包气泵'});
   store.db.prepare("INSERT INTO records(table_name,record_id,data) VALUES ('orders',?,?)").run('backfill-factory-number',JSON.stringify({
     id:'backfill-factory-number',order_no:'BACKFILL-1',order_date:'2026-12-01',current_step:'production',
-    products:[{product_name:'测试城堡',quantity:2,workmanship:'高温'},{product_name:'测试帐篷',quantity:1,workmanship:'车缝'}]
+    products:[{product_name:'测试城堡',quantity:2,workmanship:'车缝+高温'},{product_name:'测试帐篷',quantity:1,workmanship:'车缝'}]
   }));
   store.put('orders', {id:'shopify-pending-delete',order_no:'#TEST-DELETE',shopify_order_id:'gid://shopify/Order/12345',current_step:'sales_supplement'});
   store.put('orders', {id:'finance-order',order_no:'FIN-1',order_date:'2026-12-01',current_step:'production',customer_info:'private@example.com',
@@ -193,7 +193,7 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
     const factoryWorkbook=new ExcelJS.Workbook();
     await factoryWorkbook.xlsx.load(Buffer.from(await workbookResponse.arrayBuffer()));
     const factorySheet=factoryWorkbook.getWorksheet('工厂下单');
-    assert.deepEqual(['J1','J2','J3'].map(cell=>factorySheet.getCell(cell).value),['做工','高温','车缝']);
+    assert.deepEqual(['J1','J2','J3'].map(cell=>factorySheet.getCell(cell).value),['做工','车缝+高温','车缝']);
     assert.equal(factorySheet.getCell('A1').value,'工厂单号');
     assert.equal(factorySheet.getCell('A2').value,factoryNumber);
     assert.equal(factorySheet.getCell('A3').value,factoryNumber);
@@ -344,13 +344,16 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
     } finally { checkStore.db.close(); }
     const createFollowerOrder = (order_no, extra = {}) => request('/rest/v1/rpc/create_follower_order', {
       method: 'POST', headers: followerHeaders, body: JSON.stringify({
-        order_no, blower:'包风机', order_date: '2025-01-01', product_name: '水上滑梯', quantity: 1,
+        order_no, workmanship:'车缝+高温', blower:'包风机', order_date: '2025-01-01', product_name: '水上滑梯', quantity: 1,
         customer_info: 'Ada\n1 Main St, Austin, TX 78701\nada@example.com\n+1 5551234567',
         factory_name: 'Factory A', factory_names: ['Factory A', 'Factory B'], ...extra
       })
     });
     for(const blower of [undefined,'','包含','不包含','其他']){
       assert.equal((await createFollowerOrder('DIRECT-INVALID',{blower})).status,400);
+    }
+    for(const workmanship of [undefined,'','其他']){
+      assert.equal((await createFollowerOrder('DIRECT-INVALID',{workmanship})).status,400);
     }
     const direct = await createFollowerOrder('DIRECT-FACTORY');
     assert.equal(direct.status, 200);

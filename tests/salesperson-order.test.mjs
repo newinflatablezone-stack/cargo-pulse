@@ -262,11 +262,12 @@ test('saved manual drafts keep incomplete lines and images private until formal 
   const path=`${id}/product-image-draft-${business.id}--sample.png`;
   store.put('order_images',{order_id:id,object_path:path});
   const partial={id,order_no:'DRAFT-1',business_name:'Demi',products:[
-    {product_name:'Incomplete Title',quantity:'2',image_paths:[path]}, {size:'3 米',workmanship:'待工厂确认'}
+    {product_name:'Incomplete Title',quantity:'2',workmanship:'车缝+高温',image_paths:[path]}, {size:'3 米',workmanship:'待工厂确认'}
   ]};
   const first=request('save_draft',partial);
   assert.deepEqual(request('save_draft',partial),first);
   assert.equal(request('list_drafts')[0].id,id);
+  assert.equal(request('get_draft',{id}).draft.products[0].workmanship,'车缝+高温');
   assert.equal(request('get_draft',{id}).draft.products[1].workmanship,'待工厂确认');
   assert.equal(request('get_draft',{id}).draft.products[1].size,'3 米');
   assert.deepEqual(request('get_draft',{id}).draft.products[0].image_paths,[path]);
@@ -420,7 +421,7 @@ test('manual multi-product orders preserve line quantities, requirements and ind
   for(const object_path of [photoA,photoB])store.put('order_images',{order_id:id,object_path});
   const products=[
     {product_name:'城堡',quantity:2,size:'3 米',blower:'包风机',workmanship:'车缝',requirements:'红色',image_paths:[photoA]},
-    {product_name:'拱门 Arch',quantity:3,size:'5 米',blower:'不包气泵',workmanship:'高温',requirements:'蓝色',image_paths:[photoB]}
+    {product_name:'拱门 Arch',quantity:3,size:'5 米',blower:'不包气泵',workmanship:'车缝+高温',requirements:'蓝色',image_paths:[photoB]}
   ];
   const {abnormal_note: _note, ...common}=fields({order_no:'MULTI-1'});
   assert.throws(()=>store.salespersonOrder(business.id,{...common,action: 'place', order_total_usd:'100',id,products:[{...products[0],image_paths:['other/product-image.jpg']}]}),/图片无效/);
@@ -434,7 +435,7 @@ test('manual multi-product orders preserve line quantities, requirements and ind
   store.shopifyHandoff(supervisor.id,{action:'assign_factory',id,factory_name:'库存'});
   store.shopifyHandoff(follower.id,{...common,action:'create',id,factory_name:'库存',destination_country:'美国',current_step:'production'});
   const official=store.all('orders').find(order=>order.id===id);
-  assert.deepEqual(official.products.map(p=>p.workmanship),['车缝','高温']);
+  assert.deepEqual(official.products.map(p=>p.workmanship),['车缝','车缝+高温']);
   assert.equal(official.quantity,5);
   assert.deepEqual(official.products.map(p=>p.blower),['包风机','不包气泵']);
   const equipment=()=>store.orderFinancials(follower.id,{id,action:'shipping_form'});

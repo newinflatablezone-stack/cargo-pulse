@@ -95,7 +95,7 @@ test('create and place reject incomplete customer details, and import still keep
     customer_info: `Ada\n${email}\n${phone}`
   }, follower.id), error => error.status === 400 && error.message === '客户信息还缺少：地址');
   const [created] = store.mutate('orders', 'POST', url, {
-    order_no: 'MANUAL-OK', order_date: '2026-11-22', product_name: 'Manual', quantity: 1, business_name: 'Demi',
+    blower: '不包风机', order_no: 'MANUAL-OK', order_date: '2026-11-22', product_name: 'Manual', quantity: 1, business_name: 'Demi',
     current_step: 'production', customer_info: complete
   }, follower.id);
   assert.equal(created.customer_info, complete);
@@ -143,7 +143,7 @@ test('the reported US customer block is not missing and does not block submit', 
     customer_info: usWithoutPhone
   }, follower.id), error => error.status === 400 && error.message === '客户信息还缺少：电话');
   const [manual] = store.mutate('orders', 'POST', url, {
-    order_no: 'MANUAL-US-OK', order_date: '2026-11-22', product_name: 'Manual', quantity: 1, business_name: 'Demi',
+    blower: '不包风机', order_no: 'MANUAL-US-OK', order_date: '2026-11-22', product_name: 'Manual', quantity: 1, business_name: 'Demi',
     current_step: 'production', customer_info: usBlock
   }, follower.id);
   assert.equal(manual.customer_info, usBlock);

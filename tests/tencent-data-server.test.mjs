@@ -344,11 +344,14 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
     } finally { checkStore.db.close(); }
     const createFollowerOrder = (order_no, extra = {}) => request('/rest/v1/rpc/create_follower_order', {
       method: 'POST', headers: followerHeaders, body: JSON.stringify({
-        order_no, order_date: '2025-01-01', product_name: '水上滑梯', quantity: 1,
+        order_no, blower:'包风机', order_date: '2025-01-01', product_name: '水上滑梯', quantity: 1,
         customer_info: 'Ada\n1 Main St, Austin, TX 78701\nada@example.com\n+1 5551234567',
         factory_name: 'Factory A', factory_names: ['Factory A', 'Factory B'], ...extra
       })
     });
+    for(const blower of [undefined,'','包含','不包含','其他']){
+      assert.equal((await createFollowerOrder('DIRECT-INVALID',{blower})).status,400);
+    }
     const direct = await createFollowerOrder('DIRECT-FACTORY');
     assert.equal(direct.status, 200);
     const pending = await direct.json();

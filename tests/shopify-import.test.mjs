@@ -57,8 +57,14 @@ test('Shopify shipping, blower and customer text map onto existing order fields'
   assert.equal(shopifyShippingChoice('Sea Express'), '');
   assert.equal(shopifyShippingChoice('Pickup'), '');
   assert.equal(shopifyBlowerChoice('Includes blower'), '包风机');
+  for(const [key,value,expected] of [['Air blower','No','不包风机'],['Air pump','Yes','包气泵'],['风机／气泵','不包气泵','不包气泵']]){
+    assert.equal(shopifyVariantChoices({},[{customAttributes:[{key,value}]}]).blower,expected);
+  }
   assert.equal(shopifyBlowerChoice('Air Pump shipping'), '包气泵');
   assert.equal(shopifyBlowerChoice('blower and pump'), '');
+  assert.equal(shopifyBlowerChoice('Air pump not included'),'不包气泵');
+  assert.equal(shopifyVariantChoices({},[{name:'With blower',variantTitle:'Without blower'}]).blower,'');
+  assert.equal(shopifyVariantChoices({},[{customAttributes:[{key:'Air Pump',value:'Unknown'}]}]).blower,'');
   assert.equal(shopifyBlowerChoice('Please blow up before use'), '');
   assert.equal(shopifyShippingChoice('Free Shipping'), '');
   assert.equal(shopifyShippingChoice('By express door to door'), 'domestic_express');
@@ -535,7 +541,7 @@ test('ordinary orders cannot be made visible by posing as a Shopify handoff', t 
     order_no: 'MANUAL-1', business_name: 'Demi', current_step: 'sales_supplement', shopify_order_id: 'gid://shopify/Order/manual'
   }, follower.id), error => error.status === 403);
   const created = store.mutate('orders', 'POST', url(''), {
-    order_no: 'MANUAL-1', order_date: '2026-11-22', product_name: 'Manual', quantity: 1,
+    blower: '不包风机', order_no: 'MANUAL-1', order_date: '2026-11-22', product_name: 'Manual', quantity: 1,
     business_name: 'Demi', shopify_shared: true, shopify_order_id: 'gid://shopify/Order/manual', current_step: 'production',
     customer_info: 'Ada\n1 Main St, Austin, TX 78701\nada@example.com\n+1 5551234567'
   }, follower.id)[0];
@@ -554,25 +560,26 @@ test('Shopify product lines require complete Chinese product details and retain 
   const {store,business}=fixture(t);
   const first='https://cdn.shopify.com/first.jpg',second='https://cdn.shopify.com/second.jpg';
   const imported=store.importShopifyOrder({id:'gid://shopify/Order/9999',order_no:'#9999',products:[
-    {product_name:'城堡',quantity:2,image_urls:[first]}, {product_name:'拱门',image_urls:[second]}
+    {product_name:'城堡',quantity:2,image_urls:[first]}, {product_name:'拱门',blower:'包气泵',image_urls:[second]}
   ]});
   assert.deepEqual(imported.products.map(row=>row.image_urls),[[first],[second]]);
   const place=products=>store.shopifyHandoff(business.id,{action: 'place', order_total_usd:'100',id:imported.id,business_name:'Demi',products});
-  assert.throws(()=>place(imported.products),/请补齐/);
+  assert.throws(()=>place(imported.products),/第 1 行的风机／气泵/);
   const filled={workmanship:'待工厂确认',product_name:'城堡',quantity:2,size:'3 米',requirements:'红色',blower:'包风机',image_urls:[]};
   for (const key of ['size','quantity','requirements','blower','workmanship']) {
     assert.throws(()=>place([filled,{...filled,[key]:''}]),/第 2 行/);
   }
   assert.throws(()=>place([filled,{...filled,product_name:'Inflatable Arch'}]),/产品名称须含中文/);
   assert.throws(()=>place([filled,{...filled,workmanship:'其他'}]),/做工无效/);
-  place([filled,{...filled,product_name:'拱门 Inflatable Arch',quantity:1,image_urls:[second]}]);
+  place([filled,{...filled,product_name:'拱门 Inflatable Arch',quantity:1,blower:imported.products[1].blower,image_urls:[second]}]);
   let order=store.all('orders').find(row=>row.id===imported.id);
   assert.equal(order.products[1].quantity,1);
   assert.equal(order.products[1].product_name,'拱门 Inflatable Arch');
   assert.deepEqual(order.shopify_image_urls,[second]);
   store.updateSalespersonSupplement(business.id,{id:order.id,business_name:'Demi',products:[
-    {...order.products[0],image_urls:[first]}, {...order.products[1],image_urls:[]}
+    {...order.products[0],image_urls:[first]}, {...order.products[1],blower:'不包气泵',image_urls:[]}
   ]});
   order=store.all('orders').find(row=>row.id===imported.id);
   assert.deepEqual(order.products.map(row=>row.image_urls),[[first],[]]);
+  assert.deepEqual(order.products.map(row=>row.blower),['包风机','不包气泵']);
 });

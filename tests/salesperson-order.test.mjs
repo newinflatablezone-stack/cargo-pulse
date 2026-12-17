@@ -379,7 +379,7 @@ test('a salesperson 新建下单 lands in 待跟单创建订单 for everyone, wi
   assert.equal(store.canReadOrder(business.id, order), true);
   assert.equal(store.canReadOrder(follower.id, order), true);
   const manual = store.mutate('orders', 'POST', new URL('http://local/rest/v1/orders'), {
-    order_no: 'MANUAL-9', order_date: '2026-11-22', product_name: 'Manual', quantity: 1, business_name: 'Demi', current_step: 'production',
+    blower: '不包风机', order_no: 'MANUAL-9', order_date: '2026-11-22', product_name: 'Manual', quantity: 1, business_name: 'Demi', current_step: 'production',
     customer_info: 'Ada\n1 Main St, Austin, TX 78701\nada@example.com\n+1 5551234567'
   }, follower.id)[0];
   assert.equal(manual.order_date, '2026-11-22');
@@ -436,5 +436,21 @@ test('manual multi-product orders preserve line quantities, requirements and ind
   const official=store.all('orders').find(order=>order.id===id);
   assert.deepEqual(official.products.map(p=>p.workmanship),['车缝','高温']);
   assert.equal(official.quantity,5);
+  assert.deepEqual(official.products.map(p=>p.blower),['包风机','不包气泵']);
+  const equipment=()=>store.orderFinancials(follower.id,{id,action:'shipping_form'});
+  const {rows,version}=equipment();
+  assert.equal(rows[0].requiredType,'风机');
+  assert.equal(rows[1].excluded,true);
+  const save=model=>store.orderFinancials(follower.id,{id,action:'save_equipment',version,
+    items:[{key:rows[0].key,specs:[{model,quantity:2}]}]});
+  assert.throws(()=>save('pump-600'),{status:400});
+  save('blower-750');
+  const costs=()=>{const current=store.all('orders').find(o=>o.id===id);
+    return store.financeCostRows(current,current.products).lines.map(line=>line.costs.blower_cost)};
+  assert.deepEqual(costs(),['1800','0']);
+  store.updateSalespersonSupplement(business.id,{...common,id,products:[{...official.products[0],blower:'包气泵'},official.products[1]]});
+  assert.deepEqual(costs(),[null,'0']);
+  assert.equal(equipment().rows[0].requiredType,'气泵');
+  assert.deepEqual(equipment().rows[0].specs,[]);
   assert.deepEqual(official.products,saved.products);
 });

@@ -16,7 +16,7 @@ test('active order numbers are unique across creates, renames and restores', () 
   try {
     const follower=store.upsertAccount({email:'duplicate-guard@example.com',role:'follower'});
     const endpoint=new URL('http://local/rest/v1/orders');
-    const payload={order_no:'#Test-01',customer_info:'Test Buyer\n10 Main St, Austin, TX 78701\ntest@example.com\n+1 512 555 0100'};
+    const payload={blower:'包气泵',order_no:'#Test-01',customer_info:'Test Buyer\n10 Main St, Austin, TX 78701\ntest@example.com\n+1 512 555 0100'};
     const [first]=store.mutate('orders','POST',endpoint,payload,follower.id);
     assert.throws(()=>store.mutate('orders','POST',endpoint,[
       {...payload,order_no:'batch-unrelated'},{...payload,order_no:' test-01 '}

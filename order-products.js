@@ -144,8 +144,9 @@ export function mountOrderProductEditor(form, order, {upload, listUploads, sign}
       if(!draft){
         const nameError=productNameReminder(values.product_name);
         if(nameError)throw Error('第 '+(index+1)+' 行：'+nameError);
-        if(!values.size || !values.requirements || !values.blower || !Number.isSafeInteger(Number(values.quantity)) || Number(values.quantity)<1) {
-          throw Error('请补齐第 '+(index+1)+' 行的尺寸、数量、下单要求和风机／气泵');
+        if(!pumps.includes(values.blower))throw Error('请选择第 '+(index+1)+' 行的风机／气泵');
+        if (!values.size || !values.requirements || !Number.isSafeInteger(Number(values.quantity)) || Number(values.quantity)<1) {
+          throw Error('请补齐第 '+(index+1)+' 行的尺寸、数量和下单要求');
         }
         if(requireWorkmanship && !workmanshipChoices.includes(values.workmanship))throw Error('请选择第 '+(index+1)+' 行的做工');
         if(!optional && !images.length)throw Error('请为第 '+(index+1)+' 行添加产品图片');

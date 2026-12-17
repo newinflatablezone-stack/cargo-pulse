@@ -106,7 +106,7 @@ export async function exportFactoryWorkbook(orders, { pathsFor, imageLink, uploa
     const products = Array.isArray(order.products) && order.products.length ? order.products : null;
     const productLines = products ? products.map((product, index) => ({
       ...order, ...product, id: `${order.id}:${index}`, factory_order_no: order.factory_order_no, shopify_image_urls: product.image_urls, image_urls: [],
-      image_paths: product.image_paths || [], requirements: [product.requirements, product.blower].filter(Boolean).join(' / ')
+      image_paths: product.image_paths || [], requirements: product.requirements || '', blower: product.blower || ''
     })) : [order];
     for (const line of productLines) {
       lines.push(line);

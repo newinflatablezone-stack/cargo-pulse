@@ -48,7 +48,7 @@ export function mountShopifyIntake({api, refresh, enabled}) {
         <label>产品名称<input name="product_name" required></label>
         <label>数量<input name="quantity" type="number" min="1" required></label>
         <label>产品尺寸<input name="size" required></label>
-        <label>风机<select name="blower" required><option value="">请选择</option><option>包含</option><option>不包含</option></select></label>
+        <label>风机／气泵 *<select name="blower" required><option value="">请选择</option><option>包风机</option><option>包气泵</option><option>不包风机</option><option>不包气泵</option></select></label>
         <label>运输方式<select name="shipping_mode" required><option value="">请选择</option><option value="domestic_sea">海运</option><option value="domestic_express">快递</option></select></label>
         <label class="wide">客户地址<textarea name="customer_info" required></textarea></label>
         <label class="wide">备注<textarea name="requirements"></textarea></label>

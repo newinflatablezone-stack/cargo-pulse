@@ -90,7 +90,7 @@ test('下单日期 is the stored order_date and 交货日期 stays blank', () =>
 });
 
 test('workbook keeps every photo and clickable URL with normal row heights', async () => {
-  const early = created({ id: 'early', order_no: 'IZ-100', order_date: '2026-11-20', product_name: 'Arch', quantity: 1, requirements: '普通', size: '1 m' });
+  const early = created({ id: 'early', blower:'不包气泵', order_no: 'IZ-100', order_date: '2026-11-20', product_name: 'Arch', quantity: 1, requirements: '普通', size: '1 m' });
   const later = created({ id: 'later', order_no: 'IZ-300' });
   const url = 'https://cdn.shopify.com/s/files/1/' + 'product-long-name-'.repeat(11) + 'large.png?v=1';
   const many = Array.from({length: 18}, (_, index) => ({buffer: PNG, extension: 'png', url: url + '&image=' + index, width: 400, height: 250}));
@@ -104,6 +104,8 @@ test('workbook keeps every photo and clickable URL with normal row heights', asy
   const detail = workbook.getWorksheet(FACTORY_IMAGE_SHEET);
   assert.deepEqual(sheet.getRow(1).values.slice(1), [...FACTORY_EXPORT_COLUMNS]);
   assert.equal(sheet.rowCount, 3);
+  assert.equal(sheet.getCell('K2').value,'不包气泵');
+  assert.equal(sheet.getCell('G2').value,'普通');
   assert.equal(sheet.getRow(2).getCell(9).value.hyperlink, unavailable);
   assert.equal(sheet.getRow(3).getCell(8).value, '');
   assert.match(sheet.getRow(3).getCell(9).value, /图片明细.*18 张/);

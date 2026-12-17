@@ -165,7 +165,7 @@ test('Shopify intake deduplicates numbers and enforces claim and handoff roles',
   assert.throws(()=>call(other,'claim',{id:imported.id}),error=>error.status===409);
   assert.throws(()=>call(business,'submit',{id:imported.id}),error=>error.status===400);
   const {id}=call(business,'submit',{id:imported.id,order_date:'2026-11-21',product_name:'Inflatable',
-    quantity:'1',size:'2 x 3 m',customer_info:'Delivery address',blower:'不包含',shipping_mode:'domestic_sea'});
+    quantity:'1',size:'2 x 3 m',customer_info:'Delivery address',blower:'不包气泵',shipping_mode:'domestic_sea'});
   assert.equal(call(business,'list').orders.length,0);
   const order=store.visibleRows('orders',follower.id).find(row=>row.id===id);
   assert.equal(order.current_step,'business_placed');

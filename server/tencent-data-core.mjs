@@ -1224,9 +1224,10 @@ export class TencentDataStore {
       .map(row => row.object_path);
   }
 
-  financeOrderVisible(order) {
+  financeOrderVisible(order,latestDate=addCalendarDays(beijingOrderDate(),-7)) {
+    const date=financeOrderDate(order);
     return Boolean(order.order_no && !order.deleted_at && order.current_step!==SALESPERSON_DRAFT &&
-      financeOrderDate(order)>=FINANCE_ORDER_START);
+      date>=FINANCE_ORDER_START && date<=latestDate);
   }
 
   financeProductImages(order) {
@@ -1262,7 +1263,8 @@ export class TencentDataStore {
   financeOrders(userId, input = {}) {
     const fail = (message, status=400) => { throw Object.assign(Error(message),{status}); };
     if (!this.isFinance(userId)) fail('仅财务账号可以访问',403);
-    const orders=this.all('orders').filter(order=>this.financeOrderVisible(order));
+    const latestDate=addCalendarDays(beijingOrderDate(),-7);
+    const orders=this.all('orders').filter(order=>this.financeOrderVisible(order,latestDate));
     const fields=product=>({
       product_name:typeof product.product_name==='string'?product.product_name:'',
       size:typeof product.size==='string'?product.size:Array.isArray(product.size)
@@ -1309,7 +1311,7 @@ export class TencentDataStore {
         const date=dates.get(order.id);
         if ((month && date.slice(0,7)!==month) || (date_from && (date<date_from || date>date_to))) return false;
         if (supplier && !suppliersByOrder.get(order.id).has(supplier)) return false;
-        if (query && ![order.order_no,order.product_name,...(Array.isArray(order.products)?order.products.map(product=>product?.product_name):[])]
+        if (query && ![order.order_no,order.factory_order_no,order.product_name,...(Array.isArray(order.products)?order.products.map(product=>product?.product_name):[])]
           .some(value=>String(value||'').toLowerCase().includes(query))) return false;
         if (!cost_status) return true;
         const items=Array.isArray(order.products)?order.products.filter(Boolean):[];
@@ -1319,8 +1321,8 @@ export class TencentDataStore {
         filteredCosts.set(order.id,costs);
         return true;
       });
-      matches.sort((a,b)=>dates.get(b.id).localeCompare(dates.get(a.id))||
-        String(b.created_at||'').localeCompare(String(a.created_at||''))||a.id.localeCompare(b.id));
+      matches.sort((a,b)=>dates.get(a.id).localeCompare(dates.get(b.id))||
+        String(a.created_at||'').localeCompare(String(b.created_at||''))||a.id.localeCompare(b.id));
       const total=matches.length, size=30;
       const page=Math.max(1,Math.min(Math.ceil(total/size),Number.isSafeInteger(input.page)?input.page:1));
       const pageOrders = matches.slice((page-1)*size,page*size);
@@ -1336,6 +1338,7 @@ export class TencentDataStore {
         const sharedSupplier = suppliers.length===1 && (!hasProductAssignments || products.length===1) ? suppliers[0] : null;
         return {
           id:order.id,order_no:order.order_no,
+          factory_order_no:order.factory_order_no || null,
           order_date:dates.get(order.id),
           freight_cost:order.freight_cost??null,
           suppliers,

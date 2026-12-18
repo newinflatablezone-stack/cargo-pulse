@@ -259,7 +259,8 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
     const [{product_cost_rows:singleCosts,...single}] = (await financeList('FIN-')).orders;
     assert.equal(singleCosts.length,1);
     assert.deepEqual(singleCosts[0].costs,{product_cost:null,blower_cost:null});
-    assert.deepEqual(single,{id:'finance-order',order_no:'FIN-1',order_date:'2026-12-01',freight_cost:null,
+    assert.match(single.factory_order_no,/^[A-Z0-9]{4}$/);
+    assert.deepEqual(single,{id:'finance-order',order_no:'FIN-1',factory_order_no:single.factory_order_no,order_date:'2026-12-01',freight_cost:null,
       suppliers:['工厂一'],blower_count:2,blower_count_incomplete:false,
       equipment:[{product_name:'滑梯',type:'风机',quantity:null,watts:null}],products:[expectedProduct],
       costs:{product_cost:null,blower_cost:null},total_cost:null,uses_product_costs:false});

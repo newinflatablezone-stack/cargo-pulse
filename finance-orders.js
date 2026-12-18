@@ -17,7 +17,7 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
   <main class="finance-page" data-finance-page>
     <form class="finance-search">
       <div class="finance-filter-row">
-        <input name="query" type="search" aria-label="搜索订单" placeholder="搜索订单号或产品名称" maxlength="120">
+        <input name="query" type="search" aria-label="搜索订单" placeholder="订单号、工厂单号或产品名称" maxlength="120">
         <label class="finance-supplier-filter">供应商<select name="supplier" disabled><option value="">全部供应商</option></select></label>
       </div>
       <div class="finance-filter-row">
@@ -32,9 +32,10 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
     <div class="finance-list-info">
       <div class="finance-cost-filters" role="group" aria-label="成本填写状态">
         <button type="button" data-cost-status="filled" aria-pressed="false">已填成本</button>
-        <button type="button" data-cost-status="unfilled" aria-pressed="false">未填成本</button>
+        <button type="button" data-cost-status="unfilled" aria-pressed="true">未填成本</button>
       </div>
       <p class="finance-status" role="status"></p>
+      <small>下单满 7 天后显示，按下单日期从旧到新排列</small>
     </div>
     <div class="finance-table-scroll"></div>
     <nav class="finance-pages" aria-label="财务订单分页"></nav>
@@ -47,7 +48,7 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
   const list=page.querySelector('.finance-table-scroll'), pagination=page.querySelector('.finance-pages');
   const request=(action,fields)=>api('/rest/v1/rpc/finance_orders',{method:'POST',body:JSON.stringify({action,...fields})});
   const pendingOrderSaves=new Map();
-  let revision=0, query='', supplier='', dateFilter={}, costStatus='';
+  let revision=0, query='', supplier='', dateFilter={}, costStatus='unfilled';
   let imageObserver;
   root.querySelector('[data-finance-exit]').onclick=()=>{
     imageObserver?.disconnect();
@@ -97,6 +98,7 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
         return `<tr data-finance-order="${index}" data-finance-product="${productIndex}">
         ${productIndex===0?`<th scope="rowgroup" rowspan="${order.products.length}">
           ${escape(order.order_no)}
+          <span class="finance-order-date"><small>工厂单号</small>${escape(order.factory_order_no || '—')}</span>
           <span class="finance-order-date"><small>下单日期</small>${escape(order.order_date || '—')}</span>
           ${order.freight_cost!=null?`<span class="finance-order-date"><small>运费（人民币）</small>${escape(order.freight_cost)}</span>`:''}
           ${multi?`<div class="finance-order-total"><span>订单总成本</span><output data-finance-order-total>${escape(order.total_cost??'待填齐')}</output>

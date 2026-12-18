@@ -6,6 +6,27 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TencentDataStore, isPurelyNumericOrderNumber, CUSTOM_ORDER_NUMBER_RULE, beijingOrderDate } from '../server/tencent-data-core.mjs';
 
+test('财务按北京时间满七天可见，工厂单号可搜索，先按日期再按创建时间升序', t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-18T15:59:59Z')});
+  const {store}=fixture(t);
+  const finance=store.upsertAccount({email:'finance-age@example.com',role:'finance'});
+  const put=(order_no,order_date,created_at)=>store.put('orders',{order_no,order_date,created_at,current_step:'production'});
+  const recent=put('Newest','2026-12-12','2026-12-12T01:00:00Z');
+  const eligible=put('Later','2026-12-11','2026-12-11T09:00:00Z');
+  put('Earlier','2026-12-11','2026-12-11T02:00:00Z');
+  put('Oldest','2026-11-30','2026-11-30T01:00:00Z');
+  const list=(filters={})=>store.financeOrders(finance.id,{action:'list',cost_status:'unfilled',...filters}).orders;
+  assert.deepEqual(list().map(row=>row.order_no),['Oldest','Earlier','Later']);
+  assert.equal(list()[0].factory_order_no,null);
+  assert.equal(list({query:eligible.factory_order_no.toLowerCase()})[0].id,eligible.id);
+  assert.deepEqual(list({query:recent.factory_order_no,cost_status:''}),[]);
+  assert.throws(()=>store.financeOrders(finance.id,{action:'save',id:recent.id,product_cost:'1'}),{status:404});
+  store.financeOrders(finance.id,{action:'save',id:eligible.id,product_cost:'0'});
+  assert.deepEqual(list({cost_status:'filled'}).map(row=>row.id),[eligible.id]);
+  t.mock.timers.tick(1000);
+  assert.deepEqual(list().map(row=>row.order_no),['Oldest','Earlier','Newest']);
+});
+
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'cargo-sales-order-'));
   const store = new TencentDataStore(join(dir, 'db.sqlite'));

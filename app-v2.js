@@ -914,7 +914,7 @@ async function openProfitAnalysis(pushRoute=true){
     <div class="card-main"><div class="product-summary"><div class="product-copy">
       <h3><button type="button" data-profit-order="${esc(row.id)}">${esc(row.product_name||row.order_no)}</button>${row.quantity!=null?` <small>× ${esc(row.quantity)}</small>`:''}</h3>
     </div></div></div>
-    <footer><span><small>财务成本</small>${amount(row.total_cost)}</span>
+    <footer><span><small>采购成本</small>${amount(row.total_cost)}</span>
       <span><small>跟单运费</small>${amount(row.freight_cost)}</span>
       <span><small>利润率</small>${orderProfitContent(row.profit_rate)}</span></footer>
    </article>`).join('');

@@ -55,7 +55,7 @@ test('profit analysis displays the four columns and opens an order in the existi
   assert.match(results.innerHTML, /class="order-no">#9101/);
   assert.doesNotMatch(results.innerHTML, /KNY8|123 Test Street/);
   assert.match(results.innerHTML, />滑梯<\/button>/);
-  assert.match(results.innerHTML, /<small>财务成本<\/small>¥100<\/span>/);
+  assert.match(results.innerHTML, /<small>采购成本<\/small>¥100<\/span>/);
   assert.match(results.innerHTML, /<small>跟单运费<\/small>没填<\/span>/);
   assert.match(results.innerHTML, /<small>利润率<\/small>-<\/span>/);
   await clickHandler({target:{closest:()=>button}});

@@ -2,6 +2,28 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {TencentDataStore} from '../server/tencent-data-core.mjs';
 
+test('customer date filters use Singapore days and sort before pagination', t => {
+  const store=new TencentDataStore(':memory:');
+  t.after(()=>store.db.close());
+  const boss=store.upsertAccount({email:'505863160@qq.com',role:'follower'});
+  const list=filters=>store.customerDirectory(boss.id,{action:'list',...filters});
+  const customers=Array.from({length:32},(_,i)=>({
+    owner:'Sherry',name:'Contact '+i,emails:['contact'+i+'@example.com'],
+    created_at:i===31?'2026-02-01':'2026-01-'+String(i+1).padStart(2,'0')
+  }));
+  store.customerDirectory(boss.id,{action:'import',customers});
+  store.db.prepare('UPDATE customer_directory SET created_at=? WHERE name=?').run('2026-01-31T16:00:00Z','Contact 30');
+  assert.equal(list({}).customers[0].name,'Contact 30');
+  const oldest={sort:'oldest',owner:'Sherry',query:'Contact',dateFrom:'2026-01-01'};
+  assert.equal(list(oldest).customers[0].name,'Contact 0');
+  assert.deepEqual(list({...oldest,page:2}).customers.map(c=>c.name),['Contact 31','Contact 30']);
+  assert.equal(list({dateTo:'2026-01-31'}).total,30);
+  assert.equal(list({dateFrom:'2026-02-01',dateTo:'2026-02-01'}).total,2);
+  assert.equal(list({...oldest,owner:'Demi'}).total,0);
+  assert.throws(()=>list({dateFrom:'2026-02-29'}),{status:400});
+  assert.throws(()=>list({dateFrom:'2026-02-01',dateTo:'2026-01-31'}),{status:400});
+});
+
 test('customer visibility is scoped to ownership while conflict checks cover every owner', t => {
   const store=new TencentDataStore(':memory:');
   t.after(()=>store.db.close());

@@ -3,7 +3,13 @@
 .customer-heading{justify-content:space-between;margin-bottom:22px}
 .customer-heading h1{margin:10px 0 0;font-size:clamp(24px,4vw,34px)}
 .customer-back{padding:6px 10px}
-.customer-search input{flex:1;min-width:min(220px,100%)}
+.customer-search input[name=query]{flex:1;min-width:min(220px,100%)}
+.customer-search label{display:flex;align-items:center;gap:6px;font-size:14px;white-space:nowrap}
+.customer-search input[type=date]{width:auto;min-width:0}
+@media(max-width:520px){
+ .customer-search label{width:100%;justify-content:space-between}
+ .customer-search input[type=date]{width:65%}
+}
 .customer-search select{width:auto;min-width:125px}
 .customer-message,.customer-empty{color:#5c7169}
 .customer-results{overflow-x:auto}

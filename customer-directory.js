@@ -9,28 +9,42 @@ const emailRow=(value='',editable=true)=>'<div class="customer-email-row"><input
   (editable?'<button type="button" class="customer-email-button" data-remove-email>移除</button>':'')+'</div>';
 
 export async function mountCustomerDirectory(page,{api,onClose}) {
-  page.innerHTML='<section class="customer-directory"><div class="customer-heading"><div><button type="button" class="customer-back">← 订单中心</button><h1>客户管理</h1></div><button type="button" class="primary customer-add" disabled>新增客户</button></div><form class="customer-search"><input name="query" aria-label="搜索客户" placeholder="搜索名称、邮箱、电话或产品" maxlength="200"><select name="owner" aria-label="负责人" hidden></select><button type="submit">搜索</button></form><p class="customer-message" role="status"></p><div class="customer-results"></div><div class="customer-pagination"></div><dialog class="customer-dialog" aria-labelledby="customer-dialog-title"></dialog></section>';
+  page.innerHTML='<section class="customer-directory"><div class="customer-heading"><div><button type="button" class="customer-back">← 订单中心</button><h1>客户管理</h1></div><button type="button" class="primary customer-add" disabled>新增客户</button></div><form class="customer-search"><input name="query" aria-label="搜索客户" placeholder="搜索名称、邮箱、电话或产品" maxlength="200"><select name="owner" aria-label="负责人" hidden></select>'+
+    '<label>录入日期从<input type="date" name="dateFrom"></label><label>至<input type="date" name="dateTo" aria-label="录入截止日期"></label>'+
+    '<select name="sort" aria-label="录入日期排序"><option value="newest">最新优先</option><option value="oldest">最旧优先</option></select>'+
+    '<button type="submit">搜索</button><button type="button" data-clear-dates>清除日期</button></form><p class="customer-message" role="status"></p><div class="customer-results"></div><div class="customer-pagination"></div><dialog class="customer-dialog" aria-labelledby="customer-dialog-title"></dialog></section>';
   const find=selector=>page.querySelector(selector), search=find('.customer-search'), msg=find('.customer-message');
   const dialog=find('.customer-dialog');
   const request=(action,data={})=>api('/rest/v1/rpc/customer_directory',{method:'POST',body:JSON.stringify({action,...data})});
-  let result, query='', owner='', revision=0;
+  let result, filters={}, revision=0;
   find('.customer-back').onclick=onClose;
   find('.customer-add').onclick=()=>openCustomer();
-  search.onsubmit=event=>{event.preventDefault();query=search.elements.query.value.trim();owner=search.elements.owner.value;void load(1)};
-  search.elements.owner.onchange=()=>{owner=search.elements.owner.value;void load(1)};
+  const {dateFrom,dateTo,owner,sort}=search.elements;
+  function applyFilters(){
+    if(dateFrom.value && dateTo.value && dateFrom.value>dateTo.value){
+      ++revision;
+      msg.textContent='开始日期不能晚于结束日期。';
+      return;
+    }
+    filters={query:search.elements.query.value.trim(),owner:owner.value,dateFrom:dateFrom.value,dateTo:dateTo.value,sort:sort.value};
+    void load(1);
+  }
+  search.onsubmit=event=>{event.preventDefault();applyFilters()};
+  for(const control of [owner,dateFrom,dateTo,sort])control.onchange=applyFilters;
+  find('[data-clear-dates]').onclick=()=>{dateFrom.value=dateTo.value='';applyFilters()};
 
   async function load(pageNumber) {
     const current=++revision;
     msg.textContent='正在读取客户…';
     try{
-      const data=await request('list',{page:pageNumber,query,owner});
+      const data=await request('list',{page:pageNumber,...filters});
       if(current!==revision||!page.isConnected)return;
       result=data;
       msg.textContent='共 '+data.total+' 位客户';
       find('.customer-add').disabled=false;
       search.elements.owner.hidden=!data.canViewAll;
       search.elements.owner.innerHTML='<option value="">全部负责人</option>'+data.owners.map(name=>'<option>'+escape(name)+'</option>').join('');
-      search.elements.owner.value=owner;
+      owner.value=filters.owner||'';
       find('.customer-results').innerHTML=data.customers.length
         ? '<table><thead><tr><th>客户名称</th><th>邮箱</th><th>来源</th><th>负责人</th><th>录入日期</th><th>意向产品／备注</th></tr></thead><tbody>'+data.customers.map((row,index)=>
           '<tr><td><button type="button" data-customer="'+index+'">'+escape(row.name)+'</button></td><td>'+escape(row.email||'—')+'</td><td>'+escape(row.source==='其他'&&otherSourceDetail(row.legacy)||row.source)+'</td><td>'+escape(row.owner)+'</td><td>'+escape(customerDate(row.created_at))+'</td><td><div class="customer-summary">'+escape(row.product||row.notes||'—')+'</div></td></tr>').join('')+'</tbody></table>'

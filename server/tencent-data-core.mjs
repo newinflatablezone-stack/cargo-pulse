@@ -121,6 +121,9 @@ const CUSTOMER_OWNERS = {Ella:'sales@inflatable-zone.com', Sherry:'sherry@inflat
 const CUSTOMER_SOURCES = new Set(['询盘','下单未付','电话','AI','其他']);
 const CUSTOMER_EMAIL = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
 const CUSTOMER_EMAIL_LIMIT = 25;
+// Imported dates are already local. Convert UTC timestamps to the displayed Singapore day.
+const CUSTOMER_TIME = "CASE WHEN length(created_at)=10 THEN '' ELSE strftime('%H:%M:%f',created_at,'+8 hours') END";
+const CUSTOMER_DAY = "date(created_at, '+8 hours')";
 const customerNameKey = value => value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 const customerEntryTime = new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Singapore',dateStyle:'short',timeStyle:'short'});
 function customerEntryLabel(value) {
@@ -710,6 +713,7 @@ export class TencentDataStore {
         legacy text not null default '{}'
       );
       create index if not exists customers_owner_date on customer_directory(owner, created_at, id);
+      create index if not exists customers_local_day on customer_directory(${CUSTOMER_DAY}, ${CUSTOMER_TIME}, id);
       create index if not exists customers_name_key on customer_directory(name_key);
       create table if not exists customer_directory_emails (
         email text not null, customer_id text not null references customer_directory(id),
@@ -1967,6 +1971,15 @@ export class TencentDataStore {
         filters.push('c.owner=?');
         values.push(all ? ownerFilter : owner);
       }
+      const from = text(input,'dateFrom',10), to = text(input,'dateTo',10);
+      for (const [day,operator] of [[from,'>='],[to,'<=']]) {
+        if (!day) continue;
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || this.db.prepare("SELECT date(?, '+0 days') AS day").get(day).day !== day) fail('录入日期无效');
+        filters.push(CUSTOMER_DAY+' '+operator+' ?');
+        values.push(day);
+      }
+      if (from && to && from > to) fail('开始日期不能晚于结束日期');
+      const direction = input.sort === 'oldest' ? 'ASC' : 'DESC';
       const emailExists = 'EXISTS (SELECT 1 FROM customer_directory_emails e WHERE e.customer_id=c.id)';
       const pending = input.email_status === 'missing';
       filters.push(pending ? 'NOT '+emailExists : emailExists);
@@ -1977,7 +1990,7 @@ export class TencentDataStore {
       const where = filters.length ? 'WHERE '+filters.join(' AND ') : '';
       const total = this.db.prepare('SELECT count(*) AS total FROM customer_directory c '+where).get(...values).total;
       const page = Math.min(Math.max(1,Number.isSafeInteger(input.page) ? input.page : 1), Math.max(1,Math.ceil(total/30)));
-      const rows = this.db.prepare("SELECT c.*, (SELECT group_concat(email,'\n') FROM customer_directory_emails e WHERE e.customer_id=c.id) AS email FROM customer_directory c "+where+' ORDER BY c.created_at DESC,c.id DESC LIMIT 30 OFFSET ?').all(...values,(page-1)*30);
+      const rows = this.db.prepare("SELECT c.*, (SELECT group_concat(email,'\n') FROM customer_directory_emails e WHERE e.customer_id=c.id) AS email FROM customer_directory c "+where+' ORDER BY '+CUSTOMER_DAY+' '+direction+','+CUSTOMER_TIME+' '+direction+',c.id '+direction+' LIMIT 30 OFFSET ?').all(...values,(page-1)*30);
       return { page,total,canViewAll:all,canImport:supervisor,canDelete:supervisor,owners:all?Object.keys(CUSTOMER_OWNERS):[],customers:rows.map(row=>({
         id:row.id,name:row.name,email:row.email || '',owner:ownerNames[row.owner] || (row.owner===owner?'我':'业务员'),
         source:row.source,created_at:row.created_at,product:row.product,notes:row.notes,legacy:JSON.parse(row.legacy),canEdit:supervisor||row.owner===owner

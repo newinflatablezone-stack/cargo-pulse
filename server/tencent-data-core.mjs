@@ -121,6 +121,7 @@ const CUSTOMER_OWNERS = {Ella:'sales@inflatable-zone.com', Sherry:'sherry@inflat
 const CUSTOMER_SOURCES = new Set(['询盘','下单未付','电话','AI','其他']);
 const CUSTOMER_EMAIL = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
 const CUSTOMER_EMAIL_LIMIT = 25;
+const isMark = value => String(value??'').trim().toLowerCase()==='mark';
 // Imported dates are already local. Convert UTC timestamps to the displayed Singapore day.
 const CUSTOMER_TIME = "CASE WHEN length(created_at)=10 THEN '' ELSE strftime('%H:%M:%f',created_at,'+8 hours') END";
 const CUSTOMER_DAY = "date(created_at, '+8 hours')";
@@ -758,6 +759,8 @@ export class TencentDataStore {
 
   put(table, row) {
     const next = { ...correctedFactoryRecord(table,row) };
+    if ((table==='orders'||table==='order_shipments') && isMark(next.forwarder_name)) next.forwarder_name='Mark';
+    if (table==='partners' && next.kind==='forwarder' && isMark(next.name)) next.name='Mark';
     if (!next.id && table !== 'app_settings' && table !== 'internal_resource_tables') next.id = randomUUID();
     const id = String(next.id ?? next.key ?? next.resource_key);
     if (!id || id === 'undefined') throw Error(`缺少 ${table} 主键`);
@@ -880,6 +883,30 @@ export class TencentDataStore {
       this.db.exec('ROLLBACK');
       this.tableCache.delete('orders');
       throw error;
+    }
+  }
+
+  mergeMarkForwarders() {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const partners=this.all('partners').filter(p=>p.kind==='forwarder' && isMark(p.name));
+      const keep=partners.find(p=>p.name==='Mark') || partners[0];
+      if (keep) {
+        const active=partners.some(p=>p.active!==false);
+        if (keep.name!=='Mark'||keep.active!==active) this.put('partners',{...keep,name:'Mark',active});
+        const remove=this.db.prepare("DELETE FROM records WHERE table_name='partners' AND record_id=?");
+        for (const p of partners) if (p.id!==keep.id) remove.run(p.id);
+      }
+      this.db.exec(`UPDATE records SET data=json_set(data,'$.forwarder_name','Mark')
+        WHERE table_name IN ('orders','order_shipments')
+        AND lower(trim(json_extract(data,'$.forwarder_name')))='mark'
+        AND json_extract(data,'$.forwarder_name')<>'Mark'`);
+      this.db.exec('COMMIT');
+    } catch(error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    } finally {
+      for(const table of ['partners','orders','order_shipments']) this.tableCache.delete(table);
     }
   }
 
@@ -2976,8 +3003,20 @@ export class TencentDataStore {
     }
   }
 
+  savePartner(row,previous) {
+    const name=typeof row.name==='string'?row.name.trim():'';
+    if (!name||!['factory','forwarder'].includes(row.kind)|| (previous && (row.id!==previous.id || row.kind!==previous.kind)))
+      throw Object.assign(Error('请检查工厂或货代名称及类型'),{status:400});
+    const next=correctedFactoryRecord('partners',{...row,name,active:row.active!==false});
+    if (next.kind==='forwarder' && isMark(name)) next.name='Mark';
+    if (this.all('partners').some(p=>(!previous && p.id===next.id) ||
+      (p.id!==next.id && p.kind===next.kind && p.name?.trim()===next.name && p.active!==false && next.active)))
+      throw Object.assign(Error('该名称已存在，请勿重复添加'),{status:409});
+    return this.put('partners',next);
+  }
+
   mutate(table, method, url, body, userId, prefer = '', rangeHeader = '') {
-    if (table!=='orders'||!['POST','PATCH'].includes(method)||this.db.isTransaction) {
+    if (!['orders','partners'].includes(table)||!['POST','PATCH'].includes(method)||this.db.isTransaction) {
       return this.mutateRows(table,method,url,body,userId,prefer,rangeHeader);
     }
     this.db.exec('BEGIN IMMEDIATE');
@@ -2987,7 +3026,7 @@ export class TencentDataStore {
       return result;
     } catch (error) {
       this.db.exec('ROLLBACK');
-      this.tableCache.delete('orders');
+      this.tableCache.delete(table);
       throw error;
     }
   }
@@ -3004,10 +3043,12 @@ export class TencentDataStore {
     }
     const follower = this.isFollower(userId);
     const supervisor = this.isSupervisor(userId);
+    const partnerEditor = table==='partners' && this.internalResourcePermissions(userId).can_edit;
+    if (table==='partners' && !partnerEditor) throw Object.assign(Error('仅主管和跟单可管理工厂及货代'),{status:403});
     const resourceEditor = table === 'internal_resource_tables' && this.internalResourcePermissions(userId).can_edit;
     const shopifyProductImage = method === 'POST' && table === 'order_images' && this.shopifyProductImagePost(userId, body);
     if (method !== 'GET' && table === 'internal_resource_tables' && !resourceEditor) throw Object.assign(Error('没有修改权限'), { status: 403 });
-    if (method !== 'GET' && !follower && !resourceEditor && !(table === 'profiles' && supervisor) && !shopifyProductImage) throw Object.assign(Error('没有修改权限'), { status: 403 });
+    if (method !== 'GET' && !follower && !partnerEditor && !resourceEditor && !(table === 'profiles' && supervisor) && !shopifyProductImage) throw Object.assign(Error('没有修改权限'), { status: 403 });
     if (method !== 'GET' && table === 'profiles' && !supervisor) throw Object.assign(Error('仅主管可以修改账号权限'), { status: 403 });
     if (method === 'POST' && table === 'internal_resource_tables') {
       if (!['inventory', 'logistics'].includes(body?.resource_key)) {
@@ -3051,6 +3092,7 @@ export class TencentDataStore {
           }
         }
         if (table === 'order_images' && !row.uploaded_by) row.uploaded_by = userId;
+        if (table === 'partners') return this.savePartner(row);
         return this.put(table, row);
       });
       return created;
@@ -3063,6 +3105,9 @@ export class TencentDataStore {
     if (method === 'PATCH') return matchesRows.map(row => {
       if (table === 'orders') this.assertShopifyHandoffWritable(row, body);
       let next = { ...row, ...body };
+      if (table === 'partners' && ['id','kind','name','active'].some(key=>Object.hasOwn(body,key))) {
+        return project(this.savePartner(next,row),url.searchParams.get('select'));
+      }
       if (table === 'orders') {
         if (Object.hasOwn(body,'workmanship') && (row.products?.length || !WORKMANSHIP.has(body.workmanship))) {
           throw Object.assign(Error('请按产品选择有效的做工'),{status:400});

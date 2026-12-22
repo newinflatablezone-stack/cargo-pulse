@@ -16,6 +16,7 @@ await mkdir(DATA_DIR, { recursive: true });
 await mkdir(UPLOAD_DIR, { recursive: true });
 const store = new TencentDataStore(DB_FILE);
 store.correctStoredFactoryName();
+store.mergeMarkForwarders();
 store.archiveUnclaimedShopifyExtraCosts();
 try {
   const duplicate = store.archiveDuplicateOrderCopies('#9039',[

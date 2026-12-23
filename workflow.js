@@ -102,8 +102,10 @@ export function overallDeadline(order){
  const seaTotals={domestic_customs:customs,ocean_tracking:customs+1,ocean_transit:customs+ocean,overseas_customs:customs+ocean+7,warehouse_appointment:customs+ocean+14,last_mile_tracking:customs+ocean+15,last_mile:customs+ocean+21};
  return deadline(base+(seaTotals[order.current_step]??0),start);
 }
-export function stageAlertLevel(order){
- const shorterDeliveryWindow=order.current_step==='delivery'&&['domestic_express','overseas_warehouse'].includes(order.shipping_mode);
- return alertLevel(effectiveStepDeadline(order),shorterDeliveryWindow?2:RED_OVERDUE_AFTER_DAYS);
+export function deadlineAlertLevel(order,due,step=order.current_step){
+ const express=order.shipping_mode==='domestic_express' && ['production','production_shipping','delivery'].includes(step);
+ const warehouse=order.shipping_mode==='overseas_warehouse' && ['ready_to_ship','shipping_selection','tracking','delivery'].includes(step);
+ return alertLevel(due,express||warehouse?2:RED_OVERDUE_AFTER_DAYS);
 }
-export function orderAlertLevel(order){const rank={normal:0,yellow:1,red:2},stage=stageAlertLevel(order),overall=alertLevel(overallDeadline(order));return rank[stage]>=rank[overall]?stage:overall}
+export function stageAlertLevel(order){return deadlineAlertLevel(order,effectiveStepDeadline(order))}
+export function orderAlertLevel(order){const rank={normal:0,yellow:1,red:2},stage=stageAlertLevel(order),overall=deadlineAlertLevel(order,overallDeadline(order));return rank[stage]>=rank[overall]?stage:overall}

@@ -524,8 +524,12 @@ function readEquipmentUpdate(order,input,required) {
   return order_equipment;
 }
 
+function isCompensationOrder(order) {
+  return /赔\s*偿\s*单/.test(order?.order_no);
+}
+
 export function shippingFinancialFields(order,input,shippingDates) {
-  if(!shippingDates.some(shippingRequiresFinancials))return {};
+  if(isCompensationOrder(order)||!shippingDates.some(shippingRequiresFinancials))return {};
   return {
     freight_cost:requiredOrderAmount(input?.freight_cost,'运费（人民币）'),
     order_equipment:readEquipmentUpdate(order,input?.equipment,true)
@@ -1174,7 +1178,7 @@ export class TencentDataStore {
     }
     delete visible.freight_cost;
     if (this.isFollower(userId) && !this.isSupervisor(userId) && (orderIsInAmountList(order) || shippingRequiresFinancials(order.shipped_at) || order.order_equipment)) {
-      if (present(order.freight_cost)) visible.freight_cost = order.freight_cost;
+      if (!isCompensationOrder(order) && present(order.freight_cost)) visible.freight_cost = order.freight_cost;
       const products = Array.isArray(order.products) ? order.products.filter(Boolean) : [];
       const equipment = orderEquipmentRows(order, products.length ? products : [order]);
       visible.equipment_available = equipment.some(row => !row.excluded);
@@ -1257,7 +1261,7 @@ export class TencentDataStore {
 
   financeOrderVisible(order,latestDate=addCalendarDays(beijingOrderDate(),-7)) {
     const date=financeOrderDate(order);
-    return Boolean(order.order_no && !order.deleted_at && order.current_step!==SALESPERSON_DRAFT &&
+    return Boolean(order.order_no && !isCompensationOrder(order) && !order.deleted_at && order.current_step!==SALESPERSON_DRAFT &&
       date>=FINANCE_ORDER_START && date<=latestDate);
   }
 
@@ -1425,12 +1429,13 @@ export class TencentDataStore {
   }
 
   orderFinanceTotalCost(order) {
+    if (isCompensationOrder(order)) return null;
     const items = Array.isArray(order.products) ? order.products.filter(Boolean) : [];
     return this.financeCostRows(order,items.length?items:[order]).total_cost;
   }
 
   orderProfitRate(order, totalCost) {
-    if (!present(order.freight_cost) || !present(order.order_total_usd)) return null;
+    if (isCompensationOrder(order) || !present(order.freight_cost) || !present(order.order_total_usd)) return null;
     const total_cost=totalCost===undefined?this.orderFinanceTotalCost(order):totalCost;
     if (total_cost===null) return null;
     const [cost,freight,total]=[total_cost,order.freight_cost,order.order_total_usd].map(Number);
@@ -1452,7 +1457,7 @@ export class TencentDataStore {
         batchCutoffs.set(batch.order_id,cutoff);
       }
     }
-    const orders=this.all('orders').filter(order=>order.order_no && !order.deleted_at &&
+    const orders=this.all('orders').filter(order=>order.order_no && !isCompensationOrder(order) && !order.deleted_at &&
       ![SALESPERSON_DRAFT,SALES_SUPPLEMENT].includes(order.current_step))
       .map(order=>({order,date:financeOrderDate(order)})).filter(({order,date})=>{
         const cutoff=batchCutoffs.get(order.id) || shippingCutoffs.get(order.shipping_mode);
@@ -1484,7 +1489,7 @@ export class TencentDataStore {
       if (!Array.isArray(input.ids) || input.ids.length>100 ||
           input.ids.some(id=>typeof id!=='string' || !id || id.length>120)) fail('订单列表无效',400);
       const ids=new Set(input.ids);
-      const rates=this.all('orders').filter(order=>ids.has(order.id) && !order.deleted_at && this.canReadOrder(userId,order))
+      const rates=this.all('orders').filter(order=>ids.has(order.id) && !isCompensationOrder(order) && !order.deleted_at && this.canReadOrder(userId,order))
         .map(order=>[order.id,this.orderProfitRate(order)]);
       return {rates:Object.fromEntries(rates)};
     }
@@ -1493,6 +1498,7 @@ export class TencentDataStore {
     if (input.action === 'profit' && this.isSupervisor(userId)) {
       return {profit_rate:this.orderProfitRate(order)};
     }
+    if (isCompensationOrder(order) && ['shipping_form','freight','save_freight','fill_freight'].includes(input.action)) fail('赔偿单无需录入运费',400);
     if (this.isFollower(userId) && input.action==='shipping_form') return {...equipmentDetails(order),freight_cost:order.freight_cost??null};
     if (this.isFollower(userId) && !this.isSupervisor(userId)) {
       if (input.action === 'equipment' || input.action === 'save_equipment') {

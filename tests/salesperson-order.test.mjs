@@ -4,7 +4,35 @@ import { readFileSync } from 'node:fs';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { TencentDataStore, isPurelyNumericOrderNumber, CUSTOM_ORDER_NUMBER_RULE, beijingOrderDate } from '../server/tencent-data-core.mjs';
+import { TencentDataStore, isPurelyNumericOrderNumber, CUSTOM_ORDER_NUMBER_RULE, beijingOrderDate, shippingFinancialFields } from '../server/tencent-data-core.mjs';
+
+test('赔偿单保留物流记录，发货免成本，财务与利润分析均不计入', t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-21T08:00:00Z')});
+  const {store,supervisor,follower}=fixture(t);
+  const finance=store.upsertAccount({email:'finance-exclusion@example.com',role:'finance'});
+  const base={order_date:'2026-12-08',current_step:'delivery',shipping_mode:'domestic_express',freight_cost:'20',order_total_usd:'100',product_name:'赔偿单'};
+  const order=store.put('orders',{...base,id:'comp',order_no:'#6958 赔偿单'});
+  store.put('orders',{...base,id:'original',order_no:'#6958'});
+  store.db.prepare('INSERT INTO finance_order_costs VALUES (?,?,?)').run(order.id,'50',null);
+  const ids=rows=>rows.map(row=>row.id);
+  assert.deepEqual(ids(store.financeOrders(finance.id,{action:'list',query:'6958'}).orders),['original']);
+  assert.throws(()=>store.financeOrders(finance.id,{action:'save',id:order.id,product_cost:'1'}),{status:404});
+  assert.deepEqual(ids(store.orderFinancials(supervisor.id,{action:'profit_analysis'}).orders),['original']);
+  assert.deepEqual(store.orderFinancials(supervisor.id,{action:'profits',ids:[order.id]}).rates,{});
+  assert.equal(store.orderFinancials(supervisor.id,{action:'profit',id:order.id}).profit_rate,null);
+  assert.ok(ids(store.visibleRows('orders',follower.id)).includes(order.id));
+  assert.equal(store.visibleOrderMoney(order,follower.id).freight_cost,undefined);
+  for(const action of ['freight','save_freight','fill_freight','shipping_form']){
+    assert.throws(()=>store.orderFinancials(follower.id,{action,id:order.id,freight_cost:'0'}),{status:400});
+  }
+  for(const order_no of ['#6958赔偿单','#6958 赔偿单','#6958 赔偿\n单']){
+    assert.deepEqual(shippingFinancialFields({order_no},null,['2026-12-20']),{});
+    assert.deepEqual(shippingFinancialFields({order_no},{freight_cost:'11'},['2026-12-20','2026-12-21']),{});
+  }
+  assert.throws(()=>shippingFinancialFields(base,null,['2026-12-20']),{status:400});
+  assert.equal(store.all('orders').find(row=>row.id===order.id).freight_cost,'20');
+  assert.equal(store.db.prepare('SELECT product_cost FROM finance_order_costs WHERE order_id=?').get(order.id).product_cost,'50');
+});
 
 test('财务按北京时间满七天可见，工厂单号可搜索，先按日期再按创建时间升序', t=>{
   t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-18T15:59:59Z')});

@@ -38,7 +38,7 @@ test('财务按北京时间满七天可见，工厂单号可搜索，先按日�
   t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-18T15:59:59Z')});
   const {store}=fixture(t);
   const finance=store.upsertAccount({email:'finance-age@example.com',role:'finance'});
-  const put=(order_no,order_date,created_at)=>store.put('orders',{order_no,order_date,created_at,current_step:'production'});
+  const put=(order_no,order_date,created_at)=>store.put('orders',{order_no,order_date,created_at,freight_cost:'10',current_step:'production'});
   const recent=put('Newest','2026-12-12','2026-12-12T01:00:00Z');
   const eligible=put('Later','2026-12-11','2026-12-11T09:00:00Z');
   put('Earlier','2026-12-11','2026-12-11T02:00:00Z');
@@ -53,6 +53,36 @@ test('财务按北京时间满七天可见，工厂单号可搜索，先按日�
   assert.deepEqual(list({cost_status:'filled'}).map(row=>row.id),[eligible.id]);
   t.mock.timers.tick(1000);
   assert.deepEqual(list().map(row=>row.order_no),['Oldest','Earlier','Newest']);
+});
+
+test('未填运费不进入财务和利润分析，跟单补填零元或正数后可见',t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-21T08:00:00Z')});
+  const {store,follower,supervisor}=fixture(t);
+  const finance=store.upsertAccount({email:'freight-filter@example.com',role:'finance'});
+  const order=store.put('orders',{order_no:'FREIGHT-1',order_date:'2026-12-01',current_step:'delivery',
+    shipping_mode:'domestic_express',factory_name:'测试工厂',order_total_usd:'100',blower:'不包风机'});
+  const id=order.id;
+  const financeList=()=>store.financeOrders(finance.id,{action:'list',query:'FREIGHT-1'}).orders;
+  const profitList=()=>store.orderFinancials(supervisor.id,{action:'profit_analysis'}).orders;
+  const save=()=>store.financeOrders(finance.id,{action:'save',id,product_cost:'25'});
+  for(const freight_cost of [undefined,null,'','   ']){
+    store.put('orders',{...order,freight_cost});
+    assert.deepEqual(financeList(),[]);
+    assert.deepEqual(profitList(),[]);
+    assert.throws(save,{status:404});
+    assert.ok(store.homeCoreSnapshot(supervisor.id).orders.some(row=>row.id===id));
+  }
+  for(const freight_cost of ['0','20.5']){
+    store.orderFinancials(follower.id,{action:'save_freight',id,freight_cost});
+    assert.equal(financeList()[0].freight_cost,freight_cost);
+    assert.equal(profitList()[0].freight_cost,freight_cost);
+  }
+  save();
+  store.put('orders',{...order,freight_cost:null});
+  assert.deepEqual(financeList(),[]);
+  assert.deepEqual(profitList(),[]);
+  store.put('orders',{...order,freight_cost:0});
+  assert.equal(profitList()[0].total_cost,'25');
 });
 
 function fixture(t) {
@@ -113,7 +143,7 @@ test('the order owner edits the USD total, merchandisers edit freight, and only 
   const run = (who, action, values={}) => store.orderFinancials(who.id, { id, action, ...values });
   const readListRate=()=>run(supervisor,'profits',{ids:[id,'missing']}).rates;
   const saveCosts = product_cost => store.financeOrders(finance.id, { id, action: 'save', product_cost });
-  assert.deepEqual(readListRate(),{[id]:null});
+  assert.deepEqual(readListRate(),{});
   assert.deepEqual(run(business, 'save_total', { order_total_usd: '100.00' }), { order_total_usd: '100' });
   assert.deepEqual(run(follower, 'save_freight', { freight_cost: '50' }), { freight_cost: '50' });
   assert.equal(run(supervisor, 'profit').profit_rate, null);
@@ -187,14 +217,14 @@ test('supervisor profit analysis filters by shipping window, claim status and No
   store.put('order_shipments',{order_id:'mixed',shipping_mode:'domestic_sea'});
   store.db.prepare('INSERT INTO finance_order_costs VALUES (?,?,?)').run('on','100',null);
   const orders=store.profitAnalysisOrders('2026-12-14');
-  assert.deepEqual(orders.map(row=>row.id),['express-seven','warehouse-seven','port-fifteen','sea-fifteen','new','on']);
+  assert.deepEqual(orders.map(row=>row.id),['express-seven','warehouse-seven','port-fifteen','sea-fifteen','on']);
   const complete=orders.find(row=>row.id==='on');
-  const incomplete=orders.find(row=>row.id==='new');
+  const incomplete=orders.find(row=>row.id==='express-seven');
   assert.equal(complete.total_cost,'100');
   assert.equal(complete.freight_cost,'0');
   assert.equal(complete.profit_rate,store.orderFinancials(supervisor.id,{id:'on',action:'profit'}).profit_rate);
   assert.equal(incomplete.total_cost,null);
-  assert.equal(incomplete.freight_cost,null);
+  assert.equal(incomplete.freight_cost,'0');
   assert.equal(incomplete.profit_rate,null);
   for(const actor of [business,follower]){
     assert.throws(()=>store.orderFinancials(actor.id,{action:'profit_analysis'}),{status:403});
@@ -277,6 +307,7 @@ test('merchandiser equipment models reach finance by product and are priced by q
   assert.equal(snapshot.order_equipment,undefined);
   const modelNames=['750W 风机','1100W 普通风机','1800W 气泵','800W 气泵','950W 风机','1200W 气泵'];
   assert.deepEqual(snapshot.equipment_summary.map(item=>item.model_label),modelNames);
+  request(follower,'save_freight',{freight_cost:'10'});
   const financeOrder = () => store.financeOrders(finance.id,{action:'list'}).orders[0];
   assert.equal(financeOrder().blower_count,4);
   assert.deepEqual(financeOrder().equipment.map(item=>item.model_label),modelNames);

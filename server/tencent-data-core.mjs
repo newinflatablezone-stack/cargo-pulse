@@ -528,6 +528,12 @@ function isCompensationOrder(order) {
   return /赔\s*偿\s*单/.test(order?.order_no);
 }
 
+function readyForCostReporting(order) {
+  const freight=order.freight_cost;
+  return !isCompensationOrder(order) && (typeof freight==='string'||typeof freight==='number') &&
+    present(freight) && Number.isFinite(Number(freight)) && Number(freight)>=0;
+}
+
 export function shippingFinancialFields(order,input,shippingDates) {
   if(isCompensationOrder(order)||!shippingDates.some(shippingRequiresFinancials))return {};
   return {
@@ -1261,7 +1267,7 @@ export class TencentDataStore {
 
   financeOrderVisible(order,latestDate=addCalendarDays(beijingOrderDate(),-7)) {
     const date=financeOrderDate(order);
-    return Boolean(order.order_no && !isCompensationOrder(order) && !order.deleted_at && order.current_step!==SALESPERSON_DRAFT &&
+    return Boolean(order.order_no && readyForCostReporting(order) && !order.deleted_at && order.current_step!==SALESPERSON_DRAFT &&
       date>=FINANCE_ORDER_START && date<=latestDate);
   }
 
@@ -1429,13 +1435,13 @@ export class TencentDataStore {
   }
 
   orderFinanceTotalCost(order) {
-    if (isCompensationOrder(order)) return null;
+    if (!readyForCostReporting(order)) return null;
     const items = Array.isArray(order.products) ? order.products.filter(Boolean) : [];
     return this.financeCostRows(order,items.length?items:[order]).total_cost;
   }
 
   orderProfitRate(order, totalCost) {
-    if (isCompensationOrder(order) || !present(order.freight_cost) || !present(order.order_total_usd)) return null;
+    if (!readyForCostReporting(order) || !present(order.order_total_usd)) return null;
     const total_cost=totalCost===undefined?this.orderFinanceTotalCost(order):totalCost;
     if (total_cost===null) return null;
     const [cost,freight,total]=[total_cost,order.freight_cost,order.order_total_usd].map(Number);
@@ -1457,7 +1463,7 @@ export class TencentDataStore {
         batchCutoffs.set(batch.order_id,cutoff);
       }
     }
-    const orders=this.all('orders').filter(order=>order.order_no && !isCompensationOrder(order) && !order.deleted_at &&
+    const orders=this.all('orders').filter(order=>order.order_no && readyForCostReporting(order) && !order.deleted_at &&
       ![SALESPERSON_DRAFT,SALES_SUPPLEMENT].includes(order.current_step))
       .map(order=>({order,date:financeOrderDate(order)})).filter(({order,date})=>{
         const cutoff=batchCutoffs.get(order.id) || shippingCutoffs.get(order.shipping_mode);
@@ -1489,7 +1495,7 @@ export class TencentDataStore {
       if (!Array.isArray(input.ids) || input.ids.length>100 ||
           input.ids.some(id=>typeof id!=='string' || !id || id.length>120)) fail('订单列表无效',400);
       const ids=new Set(input.ids);
-      const rates=this.all('orders').filter(order=>ids.has(order.id) && !isCompensationOrder(order) && !order.deleted_at && this.canReadOrder(userId,order))
+      const rates=this.all('orders').filter(order=>ids.has(order.id) && readyForCostReporting(order) && !order.deleted_at && this.canReadOrder(userId,order))
         .map(order=>[order.id,this.orderProfitRate(order)]);
       return {rates:Object.fromEntries(rates)};
     }

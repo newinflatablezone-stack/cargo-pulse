@@ -914,7 +914,7 @@ async function openProfitAnalysis(pushRoute=true){
    const snapshot=JSON.stringify(rows);
    if(snapshot===lastSnapshot)return;
    lastSnapshot=snapshot;
-   status.textContent=rows.length?'共 '+rows.length+' 笔订单':'没有符合条件的订单。';
+   status.textContent=rows.length?'共 '+rows.length+' 笔订单，仅显示已填运费的订单。':'暂无符合条件且已填运费的订单。';
    results.innerHTML=rows.map(row=>`<article class="order-card profit-order-card">
     <div class="card-top"><span class="order-no">${esc(row.order_no)}</span></div>
     <div class="card-main"><div class="product-summary"><div class="product-copy">

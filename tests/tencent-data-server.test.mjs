@@ -40,9 +40,9 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
   const impersonationTarget = store.upsertAccount({ email: 'target@example.com', password: 'target-password', role: 'business' });
   store.upsertAccount({ email: 'resource-follower@example.com', password: 'follower-password', role: 'follower' });
   store.put('internal_resource_tables', { resource_key: 'logistics', headers: ['产品'], rows: [['原始值']] });
-  store.put('orders', { id: 'tracking-order', order_no: 'TRACK-1', order_date:'2026-11-15', customer_info: 'Customer customer@example.com', current_step: 'ocean_transit' });
+  store.put('orders', { id: 'tracking-order', order_no: 'TRACK-1', freight_cost:'10', order_date:'2026-11-15', customer_info: 'Customer customer@example.com', current_step: 'ocean_transit' });
   store.put('order_events', { id: 'tracking-event', order_id: 'tracking-order', step_key: 'ocean_transit', note: 'tracking:SHIP123' });
-  store.put('orders', { id: 'second-order', order_no: 'TRACK-2', created_at:'2026-11-14T16:00:00Z' });
+  store.put('orders', { id: 'second-order', order_no: 'TRACK-2', freight_cost:'10', created_at:'2026-11-14T16:00:00Z' });
   store.put('orders', {id:'factory-handoff',order_no:'HANDOFF-1',order_date:'2025-01-01',current_step:'business_placed',factory_name:'Factory A'});
   store.put('order_events', {id:'factory-start',order_id:'factory-handoff',step_key:'business_placed'});
   store.put('orders',{id:'ship-required',order_no:'SHIP-NEW',order_date:'2026-12-01',current_step:'production',blower:'包气泵'});
@@ -53,13 +53,13 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
     products:[{product_name:'测试城堡',quantity:2,workmanship:'车缝+高温'},{product_name:'测试帐篷',quantity:1,workmanship:'车缝'}]
   }));
   store.put('orders', {id:'shopify-pending-delete',order_no:'#TEST-DELETE',shopify_order_id:'gid://shopify/Order/12345',current_step:'sales_supplement'});
-  store.put('orders', {id:'finance-order',order_no:'FIN-1',order_date:'2026-12-01',current_step:'production',customer_info:'private@example.com',
+  store.put('orders', {id:'finance-order',order_no:'FIN-1', freight_cost:'10',order_date:'2026-12-01',current_step:'production',customer_info:'private@example.com',
     factory_name:'工厂一',tracking_no:'SECRET-TRACKING',business_name:'Sherry',products:[
       {product_name:'滑梯',size:['4m','5m'],quantity:2,requirements:'蓝色',blower:'包风机',factory_name:'工厂一',
         image_urls:['https://example.test/slide-front.png','https://example.test/slide-back.png'],
         image_paths:['finance-order/product-image-selected.png','finance-order/product-image-extra.png']}
     ]});
-  store.put('orders', {id:'finance-multi',order_no:'MULTI-1',order_date:'2026-11-15',current_step:'production',factory_name:'工厂一',products:[
+  store.put('orders', {id:'finance-multi',order_no:'MULTI-1', freight_cost:'10',order_date:'2026-11-15',current_step:'production',factory_name:'工厂一',products:[
     {product_name:'滑道',quantity:2,blower:'风机',factory_name:'工厂一'},
     {product_name:'气垫',quantity:4,blower:'包气泵',factory_name:'工厂二'},
     {product_name:'球门',quantity:3,blower:'包风机',factory_name:'工厂二'},
@@ -67,10 +67,10 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
   ]});
   store.put('order_factories',{order_id:'finance-multi',factory_name:'工厂二'});
   store.put('order_factories',{order_id:'finance-multi',factory_name:'工厂一'});
-  store.put('orders', {id:'finance-legacy',order_no:'LEGACY-1',order_date:'2026-11-30',current_step:'production',
+  store.put('orders', {id:'finance-legacy',order_no:'LEGACY-1', freight_cost:'10',order_date:'2026-11-30',current_step:'production',
     factory_name:'工厂一、工厂二',product_name:'水球',quantity:2,blower:'不包风机'});
-  store.put('orders', {id:'finance-before-cutoff',order_no:'OLD-FIN-1',order_date:'2026-11-14',created_at:'2026-11-15T10:00:00Z',factory_name:'旧供应商'});
-  store.put('orders', {id:'finance-before-cutoff-utc',order_no:'OLD-FIN-2',created_at:'2026-11-14T15:59:59Z'});
+  store.put('orders', {id:'finance-before-cutoff',order_no:'OLD-FIN-1', freight_cost:'10',order_date:'2026-11-14',created_at:'2026-11-15T10:00:00Z',factory_name:'旧供应商'});
+  store.put('orders', {id:'finance-before-cutoff-utc',order_no:'OLD-FIN-2', freight_cost:'10',created_at:'2026-11-14T15:59:59Z'});
   store.put('order_images',{order_id:'finance-before-cutoff',object_path:'finance-before-cutoff/product-image-old.png'});
   for(const name of ['product-image-selected.png','product-image-extra.png','product-image-orphan.png','delivery-proof-test.png']){
     store.put('order_images',{order_id:'finance-order',object_path:'finance-order/'+name});
@@ -260,7 +260,7 @@ test('错误密码只返回 400，不会导致本地数据服务退出', async (
     assert.equal(singleCosts.length,1);
     assert.deepEqual(singleCosts[0].costs,{product_cost:null,blower_cost:null});
     assert.match(single.factory_order_no,/^[A-Z0-9]{4}$/);
-    assert.deepEqual(single,{id:'finance-order',order_no:'FIN-1',factory_order_no:single.factory_order_no,order_date:'2026-12-01',freight_cost:null,
+    assert.deepEqual(single,{id:'finance-order',order_no:'FIN-1',factory_order_no:single.factory_order_no,order_date:'2026-12-01',freight_cost:'10',
       suppliers:['工厂一'],blower_count:2,blower_count_incomplete:false,
       equipment:[{product_name:'滑梯',type:'风机',quantity:null,watts:null}],products:[expectedProduct],
       costs:{product_cost:null,blower_cost:null},total_cost:null,uses_product_costs:false});

@@ -35,7 +35,7 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
         <button type="button" data-cost-status="unfilled" aria-pressed="true">未填成本</button>
       </div>
       <p class="finance-status" role="status"></p>
-      <small>下单满 7 天后显示，按下单日期从旧到新排列</small>
+      <small>仅显示下单满 7 天且已填运费的订单，按下单日期从旧到新排列</small>
     </div>
     <div class="finance-table-scroll"></div>
     <nav class="finance-pages" aria-label="财务订单分页"></nav>

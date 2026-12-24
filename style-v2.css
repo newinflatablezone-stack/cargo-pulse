@@ -1448,9 +1448,19 @@ main.internal-resource-page-shell{width:100%;max-width:none!important;min-height
  header nav span{display:none}
  header nav strong{padding:4px 7px;font-size:10px}
  header nav button{padding:5px 4px;font-size:10px}
- .resource-links{grid-column:1/-1;order:3;width:calc(100% + 18px);margin:0 -9px;padding:3px 7px 5px;border:0;border-top:1px solid #edf1ee;gap:2px;overflow-x:auto;flex-wrap:nowrap;scrollbar-width:none;-webkit-overflow-scrolling:touch}
- .resource-links::-webkit-scrollbar{display:none}
- .resource-links a,.resource-links button{flex:0 0 auto;padding:6px 9px;font-size:10px;line-height:1;white-space:nowrap}
+ header .resource-links{grid-column:1/-1;order:3;width:100%;min-width:0;margin:0;padding:3px 0 5px;border:0;border-top:1px solid #edf1ee;gap:2px;flex-wrap:wrap}
+ header .resource-links a,header .resource-links button{flex:1 0 68px;display:flex;align-items:center;justify-content:center;min-height:34px;padding:5px 3px;font-size:12px;line-height:1.2;white-space:nowrap}
+ header #profitAnalysis{background:#edf5f0;color:#174438;font-weight:650}
+ .profit-analysis-header h1{font-size:20px}
+ .profit-analysis [role=status]{font-size:13px}
+}
+@media(max-width:510px){
+ header .resource-links:has(#profitAnalysis)>*{flex-basis:24%}
+}
+@media(max-width:800px){
+ .profit-analysis-results.orders .profit-order-card footer{grid-template-columns:repeat(3,minmax(0,1fr))!important;font-size:12px!important}
+ .profit-analysis-results.orders .profit-order-card footer span{white-space:normal!important;overflow-wrap:anywhere}
+ .profit-analysis-results.orders .profit-order-card footer span small{font-size:11px!important}
 }
 @media(max-width:390px){
  .brand-home span{display:none}

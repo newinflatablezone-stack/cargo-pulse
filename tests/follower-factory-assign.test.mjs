@@ -237,7 +237,7 @@ test('a supervisor opens the full order and saves a catalog factory at the botto
     line('salespersonBlowerLabel'),
     app.slice(app.indexOf('function shippingOrderIncludesEquipment('),app.indexOf('function shippingEquipmentNotice(')),
     line('salespersonSubmittedValue'),
-    app.slice(app.indexOf('function pendingAddressSlot('),app.indexOf('async function showPendingAddresses(')),
+    app.slice(app.indexOf('function pendingAddressSlot('),app.indexOf('async function showPendingAddress(')),
     line('factorySelectionReviewHtml'),
     line('detailHtml'),
     line('bindFollowerFactoryAssign'),
@@ -253,6 +253,7 @@ test('a supervisor opens the full order and saves a catalog factory at the botto
     cursor = at;
   }
   const imagesAt = view.html.indexOf('supervisor-sales-images');
+  assert.doesNotMatch(app.slice(app.indexOf('<section class="orders">'),app.indexOf('<dialog id="auth">')), /pendingAddressSlot|data-address-risk/);
   assert.match(view.html,/data-pending-address="wait-1"/);
   for(const current_step of ['business_placed','follower_create','production']){
     for(const allowed of [true,false]){

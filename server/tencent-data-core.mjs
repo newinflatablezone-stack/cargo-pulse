@@ -1458,7 +1458,9 @@ export class TencentDataStore {
     if (total_cost===null) return null;
     const [cost,freight,total]=[total_cost,order.freight_cost,order.order_total_usd].map(Number);
     if (![cost,freight,total].every(Number.isFinite) || total<=0) return null;
-    return (cost + freight) / (total * 6.5) * 0.95;
+    const grossSalesCny = total * 6.5;
+    const profitCny = grossSalesCny * 0.95 - (cost + freight);
+    return profitCny / grossSalesCny;
   }
 
   profitAnalysisOrders(today=beijingOrderDate()) {

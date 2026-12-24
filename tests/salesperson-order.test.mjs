@@ -124,6 +124,23 @@ test('另配风机按赔偿单处理，保留原销售单、混合产品和正�
   assert.deepEqual(names(store.profitAnalysisOrders()),names(normal));
 });
 
+test('利润率按扣费前销售额计算，历史订单详情与利润分析一致',t=>{
+  const {store,supervisor}=fixture(t);
+  const order=store.put('orders',{order_no:'MARGIN-1',order_date:'2026-12-01',current_step:'completed',
+    shipping_mode:'domestic_express',order_total_usd:'100',freight_cost:'50',blower:'不包风机'});
+  const id=order.id;
+  store.db.prepare('INSERT INTO finance_order_costs VALUES (?,?,?)').run(id,'350',null);
+  const rate=store.orderFinancials(supervisor.id,{action:'profit',id}).profit_rate;
+  assert.equal(rate,217.5/650);
+  assert.equal((rate*100).toFixed(2),'33.46');
+  assert.equal(store.profitAnalysisOrders('2026-12-21')[0].profit_rate,rate);
+  assert.equal(store.orderFinancials(supervisor.id,{action:'profits',ids:[id]}).rates[id],rate);
+  assert.equal(store.orderProfitRate(order,437.5),0.2);
+  assert.equal(store.orderProfitRate(order,567.5),0);
+  assert.equal(store.orderProfitRate(order,600),-0.05);
+  assert.equal(store.orderProfitRate({...order,order_total_usd:'0'},350),null);
+});
+
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'cargo-sales-order-'));
   const store = new TencentDataStore(join(dir, 'db.sqlite'));
@@ -188,12 +205,12 @@ test('the order owner edits the USD total, merchandisers edit freight, and only 
   assert.equal(run(supervisor, 'profit').profit_rate, null);
   assert.deepEqual(readListRate(),{[id]:null});
   saveCosts('100');
-  assert.equal(run(supervisor, 'profit').profit_rate, 150 / 650 * 0.95);
-  assert.deepEqual(readListRate(),{[id]:150 / 650 * 0.95});
+  assert.equal(run(supervisor, 'profit').profit_rate, 467.5 / 650);
+  assert.deepEqual(readListRate(),{[id]:467.5 / 650});
   assert.deepEqual(run(follower, 'save_freight', { freight_cost: '0' }), { freight_cost: '0' });
   assert.deepEqual(run(follower, 'freight'), { freight_cost: '0' });
-  assert.equal(run(supervisor, 'profit').profit_rate, 100 / 650 * 0.95);
-  assert.deepEqual(readListRate(),{[id]:100 / 650 * 0.95});
+  assert.equal(run(supervisor, 'profit').profit_rate, 517.5 / 650);
+  assert.deepEqual(readListRate(),{[id]:517.5 / 650});
   run(business, 'save_total', { order_total_usd: '0' });
   assert.equal(run(supervisor, 'profit').profit_rate, null);
   assert.throws(() => run(follower, 'profit'), { status: 403 });
@@ -229,7 +246,7 @@ test('supervisor profit uses complete product costs without adding the old order
   }});
   assert.equal(read().total_cost,'5280.3');
   assert.deepEqual(read().products[1].equipment.map(({model_label,watts})=>[model_label,watts]),[['600W 气泵','600']]);
-  assert.equal(rate(),(5280.3+20)/650*0.95);
+  assert.equal(rate(),-4682.8/650);
   store.put('orders',{...priced,products:[products[1],products[0]]});
   assert.deepEqual(read().product_cost_rows.map(row=>row.costs.product_cost),['50.2','100.1']);
   assert.equal(read().costs.product_cost,'75');

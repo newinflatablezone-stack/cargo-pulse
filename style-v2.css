@@ -1316,11 +1316,17 @@ header nav{margin-left:auto}
 .profit-analysis-header{display:flex;justify-content:space-between;align-items:center;gap:12px}
 .profit-analysis-header h1{margin:0;color:#174438}
 .profit-analysis [role=status]{color:#516960}
-.profit-analysis .order-panel:has(.profit-analysis-results:empty){display:none}
-.profit-analysis-results [data-profit-order]{padding:0;border:0;background:transparent;color:inherit;font-weight:inherit;text-align:left;cursor:pointer}
-.profit-order-card footer{grid-template-columns:repeat(3,minmax(0,1fr));font-variant-numeric:tabular-nums}
+.profit-order-card{background:#fff;border:1px solid #dce6df;border-radius:12px;padding:14px;margin-bottom:10px;color:#203f35;overflow-wrap:anywhere}
+.profit-order-card .order-no{white-space:normal;font-size:14px;color:#1f5a49}
+.profit-order-card h3{margin:6px 0 10px;font-size:15px;line-height:1.4}
+.profit-order-card h3 small{font-weight:400;color:#61766e}
+.profit-analysis-results [data-profit-order]{max-width:100%;padding:0;border:0;background:transparent;color:inherit;font:inherit;white-space:normal;overflow-wrap:anywhere;text-align:left;cursor:pointer}
+.profit-order-card footer{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding-top:10px;border-top:1px solid #e4ebe7;font-size:14px;font-variant-numeric:tabular-nums}
+.profit-order-card footer small{display:block;margin-bottom:3px;font-size:12px;color:#587167}
 @media(min-width:801px){
-  .orders .profit-order-card{grid-template-columns:86px minmax(0,1fr) minmax(280px,0.8fr)}
+  .profit-order-card{display:grid;grid-template-columns:minmax(86px,14%) minmax(0,1fr) minmax(320px,0.9fr);gap:16px;align-items:center;margin-bottom:5px}
+  .profit-order-card h3{margin:0}
+  .profit-order-card footer{border:0;padding:0}
 }
 @media(min-width:801px){
   .orders .order-card-money-layout{
@@ -1456,11 +1462,6 @@ main.internal-resource-page-shell{width:100%;max-width:none!important;min-height
 }
 @media(max-width:510px){
  header .resource-links:has(#profitAnalysis)>*{flex-basis:24%}
-}
-@media(max-width:800px){
- .profit-analysis-results.orders .profit-order-card footer{grid-template-columns:repeat(3,minmax(0,1fr))!important;font-size:12px!important}
- .profit-analysis-results.orders .profit-order-card footer span{white-space:normal!important;overflow-wrap:anywhere}
- .profit-analysis-results.orders .profit-order-card footer span small{font-size:11px!important}
 }
 @media(max-width:390px){
  .brand-home span{display:none}

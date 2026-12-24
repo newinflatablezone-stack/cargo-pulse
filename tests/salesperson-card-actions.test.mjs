@@ -51,7 +51,8 @@ test('profit analysis displays the four columns and opens an order in the existi
     api:async()=>[{id:'sample'}],openOrderDetail:(order,target)=>opened.push([order.id,target])
   });
   await sandbox.open(false);
-  assert.match(results.innerHTML, /class="order-card profit-order-card"/);
+  assert.match(results.innerHTML, /class="profit-order-card"/);
+  assert.doesNotMatch(main.innerHTML, /class="(?:orders |order-panel)/);
   assert.match(results.innerHTML, /class="order-no">#9101/);
   assert.doesNotMatch(results.innerHTML, /KNY8|123 Test Street/);
   assert.match(results.innerHTML, />滑梯<\/button>/);

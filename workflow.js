@@ -103,6 +103,7 @@ export function overallDeadline(order){
  return deadline(base+(seaTotals[order.current_step]??0),start);
 }
 export function deadlineAlertLevel(order,due,step=order.current_step){
+ if(step==='rendering')return alertLevel(due,0);
  const express=order.shipping_mode==='domestic_express' && ['production','production_shipping','delivery'].includes(step);
  const warehouse=order.shipping_mode==='overseas_warehouse' && ['ready_to_ship','shipping_selection','tracking','delivery'].includes(step);
  return alertLevel(due,express||warehouse?2:RED_OVERDUE_AFTER_DAYS);

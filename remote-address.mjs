@@ -1,3 +1,4 @@
+import freight from './remote-freight.json' with {type:'json'};
 import postcodes from './remote-postcodes.json' with {type:'json'};
 import {classifyDestination} from './server/destination-risk.mjs';
 
@@ -96,39 +97,81 @@ const regionNames={
  GR:/\b(?:SANTORINI|MYKONOS|RHODES|CRETE)\b/,IT:/\b(?:SARDEGNA|SARDINIA|LAMPEDUSA)\b/,
  DK:/\b(?:GREENLAND|FAROE ISLANDS)\b/,NO:/\bSVALBARD\b/
 };
-export function addressRisk(country,address){
+// ArcBest ARC 111-J item 756: US ZIPs and Canadian forward sortation areas.
+// These are last-mile quote prompts, not ocean freight tariffs.
+const usTruck=new Set(freight.US.split(','));
+const caTruck=new Set(freight.CA.split(','));
+function truckRisk(c,zip,places){
+ if(c==='US' && (usTruck.has(zip)||/^58[678]/.test(zip)))return '美国偏远卡派区域';
+ if(c==='CA' && caTruck.has(zip?.slice(0,3)))return '加拿大偏远卡派区域';
+ if(c==='NZ' && /\b(?:RD\s*\d+|RURAL DELIVERY)\b/.test(places))return '新西兰乡村派送';
+ if(c==='AU' && /\b(?:TASMANIA|TAS|ALICE SPRINGS|COOBER PEDY|BROOME|MOUNT ISA)\b/.test(places))return '跨海或内陆长途派送';
+ if(c==='GB' && /^(?:IV|KW|PH(?:3[0-9]|4[0-4]))/.test(zip))return '苏格兰高地及北部派送';
+ if(c==='IT' && /^(?:90|91|92|93|94|95|96|97|98)\d{3}$/.test(zip))return '西西里岛派送';
+ if(c==='NO' && /^9\d{3}$/.test(zip))return '挪威北部长途派送';
+ if(c==='FI' && /^9[6-9]\d{3}$/.test(zip))return '芬兰北部长途派送';
+ return '';
+}
+
+export function addressRisks(country,address,mode='',method=''){
  const text=clean(address).replace(/\S+@\S+/g,' ').replace(/(?:\+?\d[ ().-]*){9,}\d/g,' ');
- if(!text.trim())return null;
+ if(!text.trim())return [];
  const c=destination(country,text);
- if(!c)return null;
+ if(!c)return [];
  const zip=postalCode(c,text);
  const places=text.split(/[\n,;，]/).filter(part=>!/\b(?:STREET|ROAD|DRIVE|AVENUE|BLVD|ST|RD|DR|AVE|LN|WAY)\b/.test(part)).join(', ');
  const region=['FO','GL','GG','JE','IM','PR','AX','SJ'].includes(c)||islandCodes[c]?.test(zip||'')||regionNames[c]?.test(places);
- const [dhl,ups]=carrierMatch(c,zip);
- const town=postcodes[c]?.towns?.find(t=>places.split(',').some(v=>v.trim()===clean(t)));
- if(!region&&!dhl&&!ups&&!town)return null;
- const red=region||(dhl&&ups);
- const why=region?'离岛或特殊派送区域':dhl&&ups?'DHL、UPS 均列为偏远地区':ups?'UPS 偏远派送区':'DHL 偏远派送区';
- const target=[aliases[c].split('|')[0],zip||town].filter(Boolean).join(' ');
- return {level:red?'red':'yellow',message:(red?'高风险地址':'偏远地址提醒')+' · '+target+'（'+why+'）。'+
-  (red?'下单前请向货代确认运费及海运能否派送到门。':'可能加收运费，请先向货代核价再下单。')};
+ const risks=[];
+ const warehouse=mode==='overseas_warehouse';
+ const selected=warehouse?method:mode;
+ const both=!selected||selected==='other';
+ const port=mode==='domestic_sea_port';
+ const truck=warehouse&&method==='truck';
+ const air=mode==='air_freight';
+ if(both||port||truck||air||mode==='domestic_sea'){
+  const reason=region?'离岛或特殊派送区域':!port&&truckRisk(c,zip,places);
+  if(reason){
+   const label=port?'海运到港':air?'空运':truck||warehouse?'海外仓卡派':'海运到门';
+   const action=port?'请先核实目的港能否接货及中转费用。':region?
+    '常规线路可能无法送到门，请先确认派送范围和运费。':'末端派送可能加收费用，请先向货代核价。';
+   risks.push({channel:'freight',level:region?'red':'yellow',message:label+' · '+[aliases[c].split('|')[0],zip].filter(Boolean).join(' ')+'（'+reason+'）。'+action});
+  }
+ }
+ if(both||mode==='domestic_express'||(warehouse&&method==='express')){
+  const [dhlZip,ups]=carrierMatch(c,zip);
+  const town=postcodes[c]?.towns?.find(t=>places.split(',').some(v=>v.trim()===clean(t)));
+  const dhl=dhlZip||Boolean(town);
+  if(dhl||ups){
+   const carriers=dhl&&ups?'DHL、UPS 均列为偏远地区':(dhl?'DHL':'UPS')+' 偏远派送区';
+   const target=[aliases[c].split('|')[0],zip||town].filter(Boolean).join(' ');
+   risks.push({channel:'express',level:dhl&&ups?'red':'yellow',message:'快递 · '+target+'（'+carriers+'）。可能加收偏远费，请先核实快递报价。'});
+  }
+ }
+ return risks;
 }
 
 export function bindAddressRisk(form){
- const {customer_info:address,destination_country:country}=form.elements;
+ const {customer_info:address,destination_country:country,shipping_mode:mode,overseas_method:method}=form.elements;
  if(!address||!country||form.querySelector('[data-address-risk]'))return;
- const note=document.createElement('span');
- note.hidden=true;
- note.setAttribute('role','status');
- note.setAttribute('data-address-risk','');
- address.after(note);
+ const notes=['freight','express'].map(channel=>{
+  const note=document.createElement('span');
+  note.hidden=true;
+  note.setAttribute('role','status');
+  note.dataset.addressRisk='';
+  note.dataset.channel=channel;
+  return note;
+ });
+ address.after(...notes);
  function update(){
-  const risk=addressRisk(country.value,address.value);
-  note.textContent=risk?.message||'';
-  note.dataset.addressRisk=risk?.level||'';
-  note.hidden=!risk;
+  const risks=addressRisks(country.value,address.value,mode?.value,method?.value);
+  for(const note of notes){
+   const risk=risks.find(item=>item.channel===note.dataset.channel);
+   note.textContent=risk?.message||'';
+   note.dataset.addressRisk=risk?.level||'';
+   note.hidden=!risk;
+  }
  }
- for(const field of [address,country]){
+ for(const field of [address,country,mode,method].filter(Boolean)){
   field.addEventListener('input',update);
   field.addEventListener('change',update);
  }

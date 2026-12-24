@@ -113,7 +113,24 @@ function truckRisk(c,zip,places){
  return '';
 }
 
-export function addressRisks(country,address,mode='',method=''){
+// Only narrowly identified remote areas override both channels. Surcharge
+// lists and broad island/territory flags alone do not establish severity.
+function extremelyRemote(c,zip,places){
+ switch(c){
+  case 'GL': case 'SJ': return true;
+  case 'DK': return /\bGREENLAND\b|格陵兰/.test(places);
+  case 'NO': return /^917\d$/.test(zip)||/\b(?:SVALBARD|LONGYEARBYEN)\b|斯瓦尔巴/.test(places);
+  case 'CA': return /^X0[ABC]/.test(zip)||/\bNUNAVUT\b|努纳武特/.test(places);
+  case 'NZ': return zip==='8942'||/\bCHATHAM ISLANDS?\b/.test(places);
+  case 'AU': return /^(6798|6799)$/.test(zip)||/\b(?:CHRISTMAS ISLAND|COCOS ISLANDS)\b/.test(places);
+  case 'US': return /^(99546|99660|99723|99762|99785)$/.test(zip);
+  default: return false;
+ }
+}
+
+// Only record confirmed service exclusions for the exact route and postcode.
+const confirmedExclusions=new Set();
+export function addressRisks(country,address,mode='',method='',unavailableRoutes=confirmedExclusions){
  const text=clean(address).replace(/\S+@\S+/g,' ').replace(/(?:\+?\d[ ().-]*){9,}\d/g,' ');
  if(!text.trim())return [];
  const c=destination(country,text);
@@ -122,6 +139,17 @@ export function addressRisks(country,address,mode='',method=''){
  const places=text.split(/[\n,;，]/).filter(part=>!/\b(?:STREET|ROAD|DRIVE|AVENUE|BLVD|ST|RD|DR|AVE|LN|WAY)\b/.test(part)).join(', ');
  const region=['FO','GL','GG','JE','IM','PR','AX','SJ'].includes(c)||islandCodes[c]?.test(zip||'')||regionNames[c]?.test(places);
  const risks=[];
+ const extreme=extremelyRemote(c,zip,places);
+ function addRisk(channel,label,reason,action,location=zip){
+  const route=channel==='express'?'domestic_express':port||air?mode:'domestic_sea';
+  const key=mode==='overseas_warehouse'?'overseas_warehouse/'+(channel==='express'?'express':'truck'):route;
+  const unavailable=zip&&unavailableRoutes.has([key,c,zip].join(':'));
+  if(!unavailable&&!extreme&&!reason)return;
+  const target=[aliases[c].split('|')[0],location].filter(Boolean).join(' ');
+  const message=unavailable?'该运输方式已确认无法送达，请更换线路。':
+   extreme?'极偏远地区，请先核实能否送达及运费。':'一般偏远（'+reason+'）。'+action;
+  risks.push({channel,level:unavailable||extreme?'red':'yellow',message:label+' · '+target+'，'+message});
+ }
  const warehouse=mode==='overseas_warehouse';
  const selected=warehouse?method:mode;
  const both=!selected||selected==='other';
@@ -130,22 +158,15 @@ export function addressRisks(country,address,mode='',method=''){
  const air=mode==='air_freight';
  if(both||port||truck||air||mode==='domestic_sea'){
   const reason=region?'离岛或特殊派送区域':!port&&truckRisk(c,zip,places);
-  if(reason){
-   const label=port?'海运到港':air?'空运':truck||warehouse?'海外仓卡派':'海运到门';
-   const action=port?'请先核实目的港能否接货及中转费用。':region?
-    '常规线路可能无法送到门，请先确认派送范围和运费。':'末端派送可能加收费用，请先向货代核价。';
-   risks.push({channel:'freight',level:region?'red':'yellow',message:label+' · '+[aliases[c].split('|')[0],zip].filter(Boolean).join(' ')+'（'+reason+'）。'+action});
-  }
+  const label=port?'海运到港':air?'空运':truck||warehouse?'海外仓卡派':'海运到门';
+  addRisk('freight',label,reason,port?'请先核实目的港能否接货及中转费用。':'末端派送可能加收费用，请先向货代核价。');
  }
  if(both||mode==='domestic_express'||(warehouse&&method==='express')){
   const [dhlZip,ups]=carrierMatch(c,zip);
   const town=postcodes[c]?.towns?.find(t=>places.split(',').some(v=>v.trim()===clean(t)));
   const dhl=dhlZip||Boolean(town);
-  if(dhl||ups){
-   const carriers=dhl&&ups?'DHL、UPS 均列为偏远地区':(dhl?'DHL':'UPS')+' 偏远派送区';
-   const target=[aliases[c].split('|')[0],zip||town].filter(Boolean).join(' ');
-   risks.push({channel:'express',level:dhl&&ups?'red':'yellow',message:'快递 · '+target+'（'+carriers+'）。可能加收偏远费，请先核实快递报价。'});
-  }
+  const carriers=dhl&&ups?'DHL、UPS 均列为偏远地区':dhl||ups?(dhl?'DHL':'UPS')+' 偏远派送区':'';
+  addRisk('express','快递',carriers,'可能加收偏远费，请先核实快递报价。',zip||town);
  }
  return risks;
 }

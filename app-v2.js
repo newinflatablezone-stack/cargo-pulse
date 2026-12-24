@@ -186,11 +186,10 @@ function historicalCustomerMatch(o){return returningCustomerOrderIds.has(o.id)}
 function returningCustomerHtml(o){return (monthlyReturningCustomerIds?monthlyReturningCustomerIds.has(o.id):historicalCustomerMatch(o))?'<span class="returning-customer">老客户</span>':''}
 function bindCustomerCheck(form,excludeId=''){const input=form.elements.customer_info,box=form.querySelector('#customerMatch');if(!input||!box)return;const update=()=>{const match=findCustomerMatch(input.value,excludeId);box.hidden=!match;box.innerHTML=match?'检测到老客户：'+esc(match.reason)+'与历史订单 <b>'+esc(match.order.order_no)+'</b> 相同。':''};input.addEventListener('input',update);update()}
 function destinationRiskFields(required=true){return `<label>目的国家 / 地区 ${required?'*':''}<input name="destination_country" list="destinationCountryList" placeholder="例如：美国、法国、日本" ${required?'required':''}></label><datalist id="destinationCountryList">${MAINSTREAM_DESTINATIONS.map(name=>`<option value="${esc(name)}">`).join('')}</datalist><section class="destination-risk-warning wide" hidden><strong>⚠ 非主流地址</strong><p>本地址属于非主流目的地，清关难度较大，请核查运输方式、运费、关税和清关要求。</p><label><input type="checkbox" name="destination_risk_acknowledged" value="true"> 我已核查以上信息，继续下单</label></section>`}
-function loadAddressWarnings(form){
- void import('./remote-address.mjs').then(({bindAddressRisk})=>bindAddressRisk(form)).catch(error=>console.warn('偏远地址库加载失败',error));
-}
 function bindDestinationRisk(form,existing=null){
- if(canFollowOrders()&&form.elements.customer_info)loadAddressWarnings(form);
+ if(canFollowOrders()&&form.elements.customer_info){
+  void import('./remote-address.mjs').then(({bindAddressRisk})=>bindAddressRisk(form)).catch(error=>console.warn('偏远地址库加载失败',error));
+ }
  const input=form.elements.destination_country,panel=form.querySelector('.destination-risk-warning'),checkbox=form.elements.destination_risk_acknowledged;if(!input||!panel||!checkbox)return;const original=normalizeDestination(existing?.destination_country);const update=()=>{const result=classifyDestination(input.value),warn=result.risk==='non_mainstream';panel.hidden=!warn;checkbox.required=warn;if(!warn||normalizeDestination(input.value)!==original)checkbox.checked=false};if(existing?.destination_risk_acknowledged&&normalizeDestination(input.value)===original)checkbox.checked=true;input.addEventListener('input',update);input.addEventListener('change',update);update();if(existing?.destination_risk_acknowledged&&normalizeDestination(input.value)===original)checkbox.checked=true}
 function applyDestinationRisk(form,payload,existing=null){const result=classifyDestination(payload.destination_country);payload.destination_country=result.canonical||result.input;if(!result.input){delete payload.destination_risk_acknowledged;return true}const checkbox=form.elements.destination_risk_acknowledged;if(result.risk==='non_mainstream'&&!checkbox.checked){form.querySelector('.error').textContent='该目的地属于非主流地址，请先核查运费、关税及清关信息并勾选确认。';form.querySelector('.destination-risk-warning')?.scrollIntoView({behavior:'smooth',block:'center'});return false}payload.destination_risk=result.risk;payload.destination_risk_acknowledged=result.risk==='non_mainstream';if(result.risk==='non_mainstream'){const same=existing?.destination_risk_acknowledged&&normalizeDestination(existing.destination_country)===normalizeDestination(result.input);payload.destination_risk_acknowledged_at=same?existing.destination_risk_acknowledged_at:new Date().toISOString();payload.destination_risk_acknowledged_by=same?existing.destination_risk_acknowledged_by:(session?.user?.email||profile?.email||'')}return true}
 function alertLabel(level,value,prefix){const days=overdueDaysFor(value),text=level==='normal'?'正常':level==='yellow'?`超期 ${days} 天`:`严重超期 ${days} 天`;return `<span class="alert ${level}">${prefix}${text}</span>`}
@@ -1126,7 +1125,6 @@ async function openSalespersonOrder(saved=null){
  orderNoInput.addEventListener('input',remindOrderNo);
  remindOrderNo();
  bindCustomerInfoRule(form);
- loadAddressWarnings(form);
  mountSalesOrderLines(form,saved,{draftUploads:true});
  async function orderId(){
   if(!draftId)draftId=(await salespersonDraftRequest('draft')).id;
@@ -1230,7 +1228,6 @@ async function openShopifyPlace(o,detailDialog){
  const form=d.querySelector('form');
  restoreSalespersonDraftFields(form,saved);
  bindCustomerInfoRule(form);
- loadAddressWarnings(form);
  mountSalesOrderLines(form,saved?{...o,products:saved.products}:o,{draftUploads:true});
  bindSalespersonDraftForm(form,{saved,orderId:()=>o.id,async place(payload,draftUpdatedAt){
   const gap=payload.customer_info?customerInfoReminder(payload.customer_info):'';

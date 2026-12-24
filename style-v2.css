@@ -1653,3 +1653,7 @@ main.internal-resource-page-shell{width:100%;max-width:none!important;min-height
 .order-product-row > button { margin-top:10px; }
 .order-product-list > button { justify-self:start; }
 .order-product-row .q-shopify-images:empty { display:none; }
+
+[data-address-risk]:not([hidden]){display:block;margin:5px 0;padding:9px 11px;border-radius:7px;font-size:13px;line-height:1.55;font-weight:600;overflow-wrap:anywhere}
+[data-address-risk="yellow"]{background:#fff5c2;color:#744600;border-left:4px solid #e3ad00}
+[data-address-risk="red"]{background:#ffeded;color:#a11b22;border-left:4px solid #d3343b}

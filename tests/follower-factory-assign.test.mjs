@@ -237,6 +237,7 @@ test('a supervisor opens the full order and saves a catalog factory at the botto
     line('salespersonBlowerLabel'),
     app.slice(app.indexOf('function shippingOrderIncludesEquipment('),app.indexOf('function shippingEquipmentNotice(')),
     line('salespersonSubmittedValue'),
+    app.slice(app.indexOf('function pendingAddressSlot('),app.indexOf('async function showPendingAddresses(')),
     line('factorySelectionReviewHtml'),
     line('detailHtml'),
     line('bindFollowerFactoryAssign'),
@@ -252,6 +253,15 @@ test('a supervisor opens the full order and saves a catalog factory at the botto
     cursor = at;
   }
   const imagesAt = view.html.indexOf('supervisor-sales-images');
+  assert.match(view.html,/data-pending-address="wait-1"/);
+  for(const current_step of ['business_placed','follower_create','production']){
+    for(const allowed of [true,false]){
+      const slot=runInNewContext(source+'\npendingAddressSlot(order)',{
+        ...sandbox,order:{...order,current_step},canFollowOrders:()=>allowed
+      });
+      assert.equal(Boolean(slot),allowed&&current_step!=='production');
+    }
+  }
   const formAt = view.html.indexOf('id="followerFactoryForm"');
   const saveAt = view.html.indexOf('保存工厂');
   assert.ok(imagesAt > cursor && formAt > imagesAt && saveAt > formAt);

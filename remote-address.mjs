@@ -24,9 +24,9 @@ function destination(input,text){
  const name=classifyDestination(input).canonical||input;
  const explicit=countries.get(clean(name));
  if(explicit)return explicit;
- const lines=text.split(/[\n,;，]/).map(s=>s.trim()).filter(Boolean);
+ const lines=text.replace(/\bU\.S\.A?\.?/g,'USA').split(/[\n,;，]/).map(s=>s.trim()).filter(Boolean);
  for(const line of lines.reverse()){
-  if(countries.has(line)&&line.length>2&&line!=='GEORGIA'&&line!=='JERSEY')return countries.get(line);
+  if(countries.has(line)&&(line.length>2||/^(US|UK|GB|AU|NZ)$/.test(line))&&line!=='GEORGIA'&&line!=='JERSEY')return countries.get(line);
   for(const [key,c] of countries){
    if(key.length>2&&key!=='GEORGIA'&&key!=='JERSEY'&&line.endsWith(' '+key))return c;
   }
@@ -34,7 +34,14 @@ function destination(input,text){
  if(clean(input))return null;
  if(/\b[A-Z]\d[A-Z] ?\d[A-Z]\d\b/.test(text))return 'CA';
  if(/\b[A-Z]{1,2}\d[A-Z\d]? ?\d[A-Z]{2}\b/.test(text))return 'GB';
- if(/\b(?:AK|HI|PR|GU|VI|AS|MP)\s+\d{5}\b/.test(text))return 'US';
+ if(/\b(?:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC|PR|GU|VI|AS|MP),?\s+\d{5}\b/.test(text))return 'US';
+ if(/\b(?:NSW|ACT|VIC|QLD|SA|WA|TAS|NT),?\s+\d{4}\b/.test(text))return 'AU';
+ for(const line of lines){
+  const suffix=line.match(/\d\s+([A-Z]{2})$/)?.[1];
+  if(suffix&&countries.has(suffix))return countries.get(suffix);
+  const prefix=line.match(/^[\u3400-\u9fff]+/)?.[0];
+  if(prefix)for(const [name,c] of countries)if(prefix.startsWith(name))return c;
+ }
  return null;
 }
 function postalCode(c,text){
@@ -152,7 +159,7 @@ export function addressRisks(country,address,mode='',method=''){
 
 export function bindAddressRisk(form){
  const {customer_info:address,destination_country:country,shipping_mode:mode,overseas_method:method}=form.elements;
- if(!address||!country||form.querySelector('[data-address-risk]'))return;
+ if(!address||form.querySelector('[data-address-risk]'))return;
  const notes=['freight','express'].map(channel=>{
   const note=document.createElement('span');
   note.hidden=true;
@@ -163,7 +170,7 @@ export function bindAddressRisk(form){
  });
  address.after(...notes);
  function update(){
-  const risks=addressRisks(country.value,address.value,mode?.value,method?.value);
+  const risks=addressRisks(country?.value||'',address.value,mode?.value,method?.value);
   for(const note of notes){
    const risk=risks.find(item=>item.channel===note.dataset.channel);
    note.textContent=risk?.message||'';

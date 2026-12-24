@@ -2,6 +2,36 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {addressRisks,bindAddressRisk} from '../remote-address.mjs';
 
+test('业务员地址没有独立国家字段时按国家、州及邮编识别，不能单凭数字猜国家',()=>{
+ for(const [address,mode,level] of [
+  ['Alex\nHonolulu, HI, 96815, United States\nuser@example.com\n+1 808 555 0146','domestic_sea','red'],
+  ['Portree, IV51 9AB, UK','domestic_express','red'],
+  ['Barre MA 01005','domestic_express','yellow'],
+  ['Darwin, NT 0822','domestic_express','red'],
+  ['RD1 0170, New Zealand','domestic_express','yellow'],
+  ['Iqaluit, NU X0A 0H0','domestic_sea','red'],
+  ['美国夏威夷 Honolulu HI 96815','domestic_sea','red']
+ ])assert.equal(addressRisks('',address,mode)[0]?.level,level,address);
+ assert.deepEqual(addressRisks('','John\n0170\nexample@example.org'),[]);
+});
+
+test('认领预填地址直接预警，新建时输入和切换方式不依赖国家控件',t=>{
+ const original=globalThis.document;
+ globalThis.document={createElement:()=>({dataset:{},setAttribute(){}})};
+ t.after(()=>{if(original)globalThis.document=original;else delete globalThis.document});
+ const address=new EventTarget(),mode=new EventTarget();
+ address.value='Portree IV51 9AB, United Kingdom';mode.value='domestic_sea';
+ let notes;
+ address.after=(...items)=>{notes=items};
+ bindAddressRisk({elements:{customer_info:address,shipping_mode:mode},querySelector:()=>null});
+ const visible=()=>notes.filter(n=>!n.hidden).map(n=>n.dataset.addressRisk);
+ assert.deepEqual(visible(),['yellow']);
+ mode.value='domestic_express';mode.dispatchEvent(new Event('change'));
+ assert.deepEqual(visible(),['red']);
+ address.value='London SW1A 1AA, UK';address.dispatchEvent(new Event('input'));
+ assert.deepEqual(visible(),[]);
+});
+
 test('海运离岛和特殊区域触发红色核价及派送提醒',()=>{
  for(const [country,address] of [
   ['美国','A Smith\nHonolulu HI 96815-1234\nuser@example.com\n+1 555 123 4567'],

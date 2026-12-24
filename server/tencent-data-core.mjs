@@ -524,18 +524,28 @@ function readEquipmentUpdate(order,input,required) {
   return order_equipment;
 }
 
-function isCompensationOrder(order) {
-  return /赔\s*偿\s*单/.test(order?.order_no);
+function isCostExemptOrder(order) {
+  if (/赔\s*偿\s*单/.test(order?.order_no)) return true;
+  // A separate blower shipment references an existing order. Never match the blower option alone.
+  const compact=value=>String(value??'').normalize('NFKC').replace(/\s+/g,'');
+  const reference=/^#*(?:给|为)#?\d+.*?(?:补配|另配|加配|配|补发|补寄)(?:[零一二两三四五六七八九十百\d]+[个台只套]?)?(?:\d+(?:W|瓦))?风机$/i;
+  const blower=/^(?:\d+(?:W|瓦))?(?:普通|高压)?风机(?:[x×*]\d+)?$/i;
+  const number=compact(order?.order_no).split('/');
+  const products=order?.products?.length ? order.products : [order];
+  const names=products.flatMap(product=>compact(product?.product_name).split('/'));
+  const parts=[...number,...names];
+  if (!parts.some(part=>reference.test(part))) return false;
+  return [...number.slice(1),...names].every(part=>!part||reference.test(part)||blower.test(part));
 }
 
 function readyForCostReporting(order) {
   const freight=order.freight_cost;
-  return !isCompensationOrder(order) && (typeof freight==='string'||typeof freight==='number') &&
+  return !isCostExemptOrder(order) && (typeof freight==='string'||typeof freight==='number') &&
     present(freight) && Number.isFinite(Number(freight)) && Number(freight)>=0;
 }
 
 export function shippingFinancialFields(order,input,shippingDates) {
-  if(isCompensationOrder(order)||!shippingDates.some(shippingRequiresFinancials))return {};
+  if(isCostExemptOrder(order)||!shippingDates.some(shippingRequiresFinancials))return {};
   return {
     freight_cost:requiredOrderAmount(input?.freight_cost,'运费（人民币）'),
     order_equipment:readEquipmentUpdate(order,input?.equipment,true)
@@ -1183,8 +1193,10 @@ export class TencentDataStore {
       for (const field of ORDER_MONEY_FIELDS) delete visible[field];
     }
     delete visible.freight_cost;
+    delete visible.cost_exempt;
+    if (isCostExemptOrder(order)) visible.cost_exempt=true;
     if (this.isFollower(userId) && !this.isSupervisor(userId) && (orderIsInAmountList(order) || shippingRequiresFinancials(order.shipped_at) || order.order_equipment)) {
-      if (!isCompensationOrder(order) && present(order.freight_cost)) visible.freight_cost = order.freight_cost;
+      if (!visible.cost_exempt && present(order.freight_cost)) visible.freight_cost = order.freight_cost;
       const products = Array.isArray(order.products) ? order.products.filter(Boolean) : [];
       const equipment = orderEquipmentRows(order, products.length ? products : [order]);
       visible.equipment_available = equipment.some(row => !row.excluded);
@@ -1504,7 +1516,7 @@ export class TencentDataStore {
     if (input.action === 'profit' && this.isSupervisor(userId)) {
       return {profit_rate:this.orderProfitRate(order)};
     }
-    if (isCompensationOrder(order) && ['shipping_form','freight','save_freight','fill_freight'].includes(input.action)) fail('赔偿单无需录入运费',400);
+    if (isCostExemptOrder(order) && ['shipping_form','freight','save_freight','fill_freight'].includes(input.action)) fail('此订单无需录入运费',400);
     if (this.isFollower(userId) && input.action==='shipping_form') return {...equipmentDetails(order),freight_cost:order.freight_cost??null};
     if (this.isFollower(userId) && !this.isSupervisor(userId)) {
       if (input.action === 'equipment' || input.action === 'save_equipment') {

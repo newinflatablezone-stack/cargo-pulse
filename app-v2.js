@@ -682,12 +682,12 @@ function shippingEquipmentTracking(order,batch=false){
    value="${batch?'':esc(order.blower_tracking_no||'')}" ${shown?'':'disabled'}></label>`;
 }
 
-function isCompensationOrder(order) {
-  return /赔\s*偿\s*单/.test(order?.order_no);
+function isCostExemptOrder(order) {
+  return order?.cost_exempt===true || /赔\s*偿\s*单/.test(order?.order_no);
 }
 
 function shippingFinancialSection(order){
- if(isCompensationOrder(order))return '';
+ if(isCostExemptOrder(order))return '';
  return `<fieldset class="shipping-financials" data-shipping-financials hidden disabled>
   <h3>发货资料</h3>${orderMoneyInput('freight_cost','运费（人民币）','')}
   <h4>气泵／风机 *</h4><div data-equipment-fields></div><p role="status"></p>
@@ -695,7 +695,7 @@ function shippingFinancialSection(order){
 }
 
 function prepareShippingFinancials(form,order){
- if(isCompensationOrder(order))return {sync(){},async read(){return null}};
+ if(isCostExemptOrder(order))return {sync(){},async read(){return null}};
  const panel=form.querySelector('[data-shipping-financials]'), input=form.elements.freight_cost;
  const status=panel.querySelector('[role=status]');
  const required=()=>[...form.querySelectorAll('[name=shipped_at],[name=batch_shipped_at]')]
@@ -1004,7 +1004,7 @@ async function mountOrderFinancials(dialog,order){
  const detail=dialog.querySelector('.detail');
  if(!detail||order.deleted_at)return;
  mountEquipmentTrackingEditor(detail,order);
- if(isCompensationOrder(order)&&(isSupervisor()||profile?.role==='follower'))return;
+ if(isCostExemptOrder(order)&&(isSupervisor()||profile?.role==='follower'))return;
  if(isSupervisor()){
   try{
    const {profit_rate}=await orderFinancialRequest(order.id,'profit');

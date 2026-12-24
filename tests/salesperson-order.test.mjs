@@ -85,6 +85,45 @@ test('未填运费不进入财务和利润分析，跟单补填零元或正数�
   assert.equal(profitList()[0].total_cost,'25');
 });
 
+test('另配风机按赔偿单处理，保留原销售单、混合产品和正常风机销售',t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-21T08:00:00Z')});
+  const {store,supervisor,follower}=fixture(t);
+  const finance=store.upsertAccount({email:'blower-cost@example.com',role:'finance'});
+  const base={order_date:'2026-12-08',current_step:'delivery',shipping_mode:'domestic_express',freight_cost:'30',order_total_usd:'100'};
+  const label='给7583的雪花球配两个风机';
+  const title=label+' / 1100W风机';
+  const exempt=[
+    {order_no:'### '+label,product_name:'1100W风机'},
+    {order_no:'###',product_name:title},
+    {order_no:'### '+title},
+    {order_no:'配件-2',products:[{product_name:'为 #7583 另配 2 台风机'},{product_name:'1100w 风机'}]}
+  ];
+  const normal=[
+    {order_no:'#7583',product_name:'雪花球',blower:'包风机',requirements:title},
+    {order_no:'SALE-1',product_name:'1100W风机'},
+    {order_no:'SALE-2',products:[{product_name:'雪花球'},{product_name:'1100W风机'}]},
+    {order_no:'SALE-3',products:[{product_name:'滑梯'},{product_name:label}]}
+  ];
+  for(const row of [...normal,...exempt]) {
+    const order=store.put('orders',{...base,...row});
+    const id=order.id;
+    store.db.prepare('INSERT INTO finance_order_costs VALUES (?,?,?)').run(id,'50',null);
+    const skip=exempt.includes(row);
+    assert.equal(store.visibleOrderMoney(order,follower.id).cost_exempt===true,skip);
+    assert.equal(store.visibleOrderMoney(order,supervisor.id).cost_exempt===true,skip);
+    assert.equal(store.orderProfitRate(order,'50')===null,skip);
+    if(skip){
+      assert.equal(store.orderFinancials(supervisor.id,{action:'profit',id}).profit_rate,null);
+      assert.deepEqual(shippingFinancialFields(order,null,['2026-12-20','2026-12-21']),{});
+      assert.throws(()=>store.financeOrders(finance.id,{action:'save',id,product_cost:'1'}),{status:404});
+      assert.throws(()=>store.orderFinancials(follower.id,{action:'save_freight',id,freight_cost:'1'}),{status:400});
+    }
+  }
+  const names=rows=>rows.map(row=>row.order_no).sort();
+  assert.deepEqual(names(store.financeOrders(finance.id,{action:'list'}).orders),names(normal));
+  assert.deepEqual(names(store.profitAnalysisOrders()),names(normal));
+});
+
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'cargo-sales-order-'));
   const store = new TencentDataStore(join(dir, 'db.sqlite'));

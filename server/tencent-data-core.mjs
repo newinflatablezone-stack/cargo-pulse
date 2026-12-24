@@ -1342,21 +1342,24 @@ export class TencentDataStore {
       const month_options = [...new Set([...dates.values()].map(date=>date.slice(0,7)))].sort().reverse();
       const suppliersByOrder = new Map(orders.map(order => [order.id, new Set()]));
       const supplierOptions = new Set();
-      for (const row of this.all('order_factories')) {
-        if (typeof row.factory_name === 'string' && row.factory_name.trim()) {
-          suppliersByOrder.get(row.order_id)?.add(row.factory_name.trim());
+      const addFactories = (assigned,value) => {
+        if (!assigned || typeof value!=='string') return;
+        for (const part of value.split('、')) {
+          const name=correctedFactoryName(part.trim());
+          if (name) assigned.add(name);
         }
+      };
+      for (const row of this.all('order_factories')) {
+        addFactories(suppliersByOrder.get(row.order_id),row.factory_name);
       }
       for (const order of orders) {
         const assigned = suppliersByOrder.get(order.id);
         if (Array.isArray(order.products)) {
           for (const product of order.products) {
-            if (typeof product?.factory_name === 'string' && product.factory_name.trim()) assigned.add(product.factory_name.trim());
+            addFactories(assigned,product?.factory_name);
           }
         }
-        if (!assigned.size) {
-          for (const name of String(order.factory_name || '').split('、').map(name => name.trim()).filter(Boolean)) assigned.add(name);
-        }
+        addFactories(assigned,order.factory_name);
         for (const name of assigned) supplierOptions.add(name);
       }
       const filteredCosts = new Map();
@@ -1387,8 +1390,7 @@ export class TencentDataStore {
         const equipment = orderEquipmentRows(order, physicalProducts);
         const costs = filteredCosts.get(order.id) || this.financeCostRows(order,physicalProducts,equipment);
         const suppliers = [...suppliersByOrder.get(order.id)];
-        const hasProductAssignments = items.some(item => typeof item.factory_name==='string' && item.factory_name.trim());
-        const sharedSupplier = suppliers.length===1 && (!hasProductAssignments || products.length===1) ? suppliers[0] : null;
+        const sharedSupplier = suppliers.length===1 ? suppliers[0] : null;
         return {
           id:order.id,order_no:order.order_no,
           factory_order_no:order.factory_order_no || null,

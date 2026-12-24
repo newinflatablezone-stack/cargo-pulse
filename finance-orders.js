@@ -6,6 +6,14 @@ const escape=value=>String(value??'').replace(/[&<>"']/g,char=>({
   '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
 }[char]));
 
+function financeSupplierHtml(product,order) {
+  if(product.supplier)return escape(product.supplier);
+  const names=order.suppliers||[];
+  if(names.length===1)return escape(names[0]);
+  if(names.length>1)return '<small>整单工厂</small>'+escape(names.join('、'))+'<small>本项待核对</small>';
+  return '未分配';
+}
+
 function totalCost(productCost, blowerCost, allowPartial=false) {
   const values=[productCost,blowerCost].map(value=>String(value??'').trim()).filter(Boolean);
   if(values.length<(allowPartial?1:2)||values.some(value=>!/^\d+(?:\.\d+)?$/.test(value)))return '—';
@@ -104,7 +112,7 @@ export function mountFinanceOrders(root,{api,onExit,exitLabel='退出',loadProdu
           ${multi?`<div class="finance-order-total"><span>订单总成本</span><output data-finance-order-total>${escape(order.total_cost??'待填齐')}</output>
             ${legacyTotal==='—'?'':`<small>原整单成本 ${legacyTotal}</small>`}</div>`:''}
         </th>`:''}
-        <td class="finance-order-supplier"><span>供应商</span>${escape(product.supplier || '未分配')}</td>
+        <td class="finance-order-supplier"><span>供应商</span>${financeSupplierHtml(product,order)}</td>
         <td class="finance-products">${productRowHtml(product,productIndex,{showSupplierAndEquipment:false})}</td>
         <td><form class="finance-cost">
           ${costLabel('product_cost','产品成本',line.costs.product_cost)}

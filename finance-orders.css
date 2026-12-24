@@ -24,6 +24,7 @@
 .finance-table-scroll tbody th{width:110px;overflow-wrap:anywhere}
 .finance-order-supplier{width:115px;font-size:.85rem;overflow-wrap:anywhere}
 .finance-order-supplier span{display:none}
+.finance-order-supplier small{display:block;color:#82500e;margin:3px 0;font-size:.78rem}
 .finance-order-date{display:grid;gap:2px;margin-top:7px;white-space:nowrap;color:#516960;font-size:.8rem;font-weight:400;font-variant-numeric:tabular-nums}
 .finance-products .order-product-row{padding:10px}
 .finance-products h4{overflow-wrap:anywhere;color:#174438}

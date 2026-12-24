@@ -141,6 +141,28 @@ test('利润率按扣费前销售额计算，历史订单详情与利润分析�
   assert.equal(store.orderProfitRate({...order,order_total_usd:'0'},350),null);
 });
 
+test('财务按产品显示工厂，仅在整单工厂唯一时补全缺失项',t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-21T08:00:00Z')});
+  const {store}=fixture(t);
+  const finance=store.upsertAccount({email:'supplier-test@example.com',role:'finance'});
+  const list=supplier=>store.financeOrders(finance.id,{action:'list',supplier});
+  const products=Array.from({length:9},(_,i)=>({product_id:String(i),product_name:i===8?'碰碰球':'悠波球',
+    factory_name:i<6?'甲厂':'',quantity:i+1}));
+  const order=store.put('orders',{order_no:'SUP-1',order_date:'2026-12-01',current_step:'delivery',
+    freight_cost:'10',factory_name:'甲厂',products});
+  store.put('order_factories',{order_id:order.id,factory_name:' 甲厂 '});
+  assert.deepEqual(list().orders[0].products.map(p=>p.supplier),Array(9).fill('甲厂'));
+  assert.equal(store.all('orders')[0].products[6].factory_name,'');
+  store.put('orders',{...order,factory_name:'乙厂',products:products.map((p,i)=>i===8?{...p,factory_name:'丙厂'}:p)});
+  const result=list('乙厂');
+  assert.equal(result.total,1);
+  assert.deepEqual(new Set(result.supplier_options),new Set(['甲厂','乙厂','丙厂']));
+  assert.deepEqual(result.orders[0].products.map(p=>p.supplier),[...Array(6).fill('甲厂'),null,null,'丙厂']);
+  store.put('orders',{order_no:'SUP-2',order_date:'2026-12-02',freight_cost:'15',products:[{product_name:'未指派'}]});
+  assert.equal(list().orders[1].products[0].supplier,null);
+  assert.deepEqual(list().orders[1].suppliers,[]);
+});
+
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'cargo-sales-order-'));
   const store = new TencentDataStore(join(dir, 'db.sqlite'));
